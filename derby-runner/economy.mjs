@@ -207,8 +207,24 @@ export function totalAssetsOf(data, prices) {
   return { coins, deposit: bank.deposit, stockValue, loan: bank.loan, total: coins + bank.deposit + stockValue - bank.loan };
 }
 
-/* 1人分の1日1回の処理（利息 → 返済期限切れの自動返済 → 追加ボーナス）。変更が無ければ null */
-export function applyDailyUserUpdate(data, today, now) {
+/* ゆう税（累進課税）：総資産のうち、YUU_TAX_FREE を超えた部分だけに、段階ごとの税率で毎日13:00にかける。
+   ・総資産＝手持ち＋預金＋株の評価額−借入（利息・自動返済のあとの値）。YUU_TAX_FREE 以下の人にはかからない。
+   ・手持ちコインから先に引き、足りなければ預金から。株は売らない。集めたコインは消える（コインの総量が減る）。
+   ・同じ日に2回かけない（bank.taxDate）。税が0の人には何も書かない（書き込みを増やさない）。 */
+export const YUU_TAX_FREE = 5000;
+export const YUU_TAX_BRACKETS = [{ upTo: 10000, rate: 0.02 }, { upTo: 15000, rate: 0.04 }, { upTo: 20000, rate: 0.06 }, { upTo: Infinity, rate: 0.08 }];
+export function yuuTaxOf(total) {
+  let tax = 0, lo = YUU_TAX_FREE;
+  for (const b of YUU_TAX_BRACKETS) {
+    if (total <= lo) break;
+    tax += (Math.min(total, b.upTo) - lo) * b.rate;
+    lo = b.upTo;
+  }
+  return Math.floor(tax);
+}
+
+/* 1人分の1日1回の処理（利息 → 返済期限切れの自動返済 → ゆう税 → 追加ボーナス）。変更が無ければ null。prices が無ければ、税はかけない */
+export function applyDailyUserUpdate(data, today, now, prices = null, opts = {}) {
   const bank = normalizeBank(data.bank);
   let coins = typeof data.coins === "number" ? data.coins : null;
   const update = {};
@@ -242,6 +258,22 @@ export function applyDailyUserUpdate(data, today, now) {
     if (fromCoins > 0) update.coins = true;
   }
 
+  /* ゆう税（利息・自動返済のあとの総資産で計算）。手持ち → 預金の順に引く */
+  let tax = 0;
+  if (prices && bank.taxDate !== today) {
+    const cash = coins === null ? 0 : Math.max(0, Math.floor(coins));
+    const total = (coins === null ? 0 : coins) + bank.deposit + stockValueOf(data.stocks, prices) - bank.loan;
+    tax = Math.min(yuuTaxOf(total), cash + bank.deposit);
+    if (tax > 0) {
+      const fromCoins = Math.min(cash, tax), fromDeposit = tax - fromCoins;
+      if (fromCoins > 0) { coins -= fromCoins; update.coins = true; }
+      bank.deposit -= fromDeposit;
+      bank.taxDate = today;
+      bank.lastTax = tax;
+      update.bank = true;
+    }
+  }
+
   if (update.bank) bank.interestBase = bank.deposit; /* 次の利息の対象は、今日の処理のあとの残高 */
 
   if (coins !== null && data.bonus500Granted !== true) {
@@ -255,7 +287,7 @@ export function applyDailyUserUpdate(data, today, now) {
   if (update.bank) fields.bank = bank;
   if (update.coins) fields.coins = coins;
   if (bonus) { fields.bonus500Granted = true; fields.bonus500GrantedAt = FieldValue.serverTimestamp(); }
-  return { fields, interest, repaid, bonus };
+  return { fields, interest, repaid, bonus, tax };
 }
 
 /* 総資産ランキング（同額は同じ順位。並びは総資産の多い順、同額は名前の順） */
@@ -266,6 +298,56 @@ export function buildAssetRanking(entries) {
     if (e.total !== prev) { rank = i + 1; prev = e.total; }
     return { ...e, rank };
   });
+}
+
+/* ----- 経済の状態のまとめ（インフレの目安。管理者の「経済の状態」画面と、毎日の記録に使う） -----
+   entries＝[{ coins, deposit, stockValue, loan, total }]。同じ計算が notify-worker/worker.js の economySummary にもある（同じ結果になること）。
+   ・total＝コイン総量の目安：手持ち＋預金＋株の評価額−借入（借入は引く）。coins＝手持ちだけ。
+   ・top1/top10Share＝総資産の合計のうち、上位1人／上位10人が持っている割合（マイナスの人は 0 として数える）。 gini＝0（みんな同じ）〜1（1人が全部）。 */
+export function summarizeEconomy(entries) {
+  const list = entries.map((e) => ({ coins: Number(e.coins) || 0, deposit: Number(e.deposit) || 0, stockValue: Number(e.stockValue) || 0, loan: Number(e.loan) || 0, total: Number(e.total) || 0 }));
+  const n = list.length;
+  const sum = (k) => list.reduce((s, e) => s + e[k], 0);
+  const totals = list.map((e) => Math.max(0, e.total)).sort((a, b) => b - a);
+  const all = totals.reduce((s, v) => s + v, 0);
+  const asc = [...totals].reverse();
+  let gini = 0;
+  if (n > 1 && all > 0) { let w = 0; asc.forEach((v, i) => { w += (i + 1) * v; }); gini = Math.max(0, Math.min(1, (2 * w) / (n * all) - (n + 1) / n)); }
+  const median = n === 0 ? 0 : (asc.length % 2 ? asc[(asc.length - 1) / 2] : (asc[asc.length / 2 - 1] + asc[asc.length / 2]) / 2);
+  const bands = [[0, 500], [500, 2000], [2000, 10000], [10000, 50000], [50000, Infinity]].map(([lo, hi]) => ({ lo, hi: hi === Infinity ? null : hi, users: totals.filter((v) => v >= lo && v < hi).length }));
+  return {
+    users: n, coins: sum("coins"), deposit: sum("deposit"), stockValue: sum("stockValue"), loan: sum("loan"), total: sum("total"),
+    avg: n ? Math.round(sum("total") / n) : 0, median: Math.round(median),
+    top1: totals[0] || 0, top1Share: all ? totals[0] / all : 0, top10Share: all ? totals.slice(0, 10).reduce((s, v) => s + v, 0) / all : 0,
+    gini: Math.round(gini * 1000) / 1000, bands
+  };
+}
+export const ECONOMY_HISTORY_DAYS = 120;
+
+/* ----- 総資産ランキングだけの更新（日本時間 9:00〜16:59 に1時間おき。ranking-hourly.mjs から） -----
+   ・1日1回の処理（runDailyJobs）とは別。株価・利息・ボーナスには触れない（その日の処理が済んだかを見る date・complete は変えない。update で必要な項目だけ書く）。
+   ・株価は毎日 13:00 にしか変わらないので、途中の更新で動くのは、コイン・預金・株の保有数・借入が変わった人の順位だけ。
+   ・読み取り：users 全件 1回 ＋ market/current 1。書き込み：rankings/assets 1（無ければ何もしない＝最初の13:00の処理が作る）。 */
+export const RANKING_LIVE_FROM_HOUR = 9;
+export const RANKING_LIVE_TO_HOUR = 17; /* 17時より前（16:59 まで） */
+export async function refreshAssetRanking({ db, now = new Date(), log = console.log }) {
+  const hour = new Date(now.getTime() + 9 * 3600000).getUTCHours();
+  if (hour < RANKING_LIVE_FROM_HOUR || hour >= RANKING_LIVE_TO_HOUR) return { status: "skipped", reason: "outside" };
+  const marketSnap = await db.collection("market").doc("current").get();
+  if (!marketSnap.exists) return { status: "skipped", reason: "no_market" };
+  const companies = marketSnap.data().companies || {};
+  const prices = Object.fromEntries(Object.entries(companies).map(([code, c]) => [code, c.price]));
+  const usersSnap = await db.collection("users").select("uid", "coins", "bank", "stocks").get();
+  const entries = usersSnap.docs.map((d) => ({ name: d.id, data: d.data() })).filter((e) => typeof e.data.coins === "number").map((e) => ({ name: e.name, ...totalAssetsOf(e.data, prices) }));
+  const ranking = buildAssetRanking(entries);
+  try {
+    await db.collection("rankings").doc("assets").update({ users: ranking, userCount: ranking.length, liveUpdatedAt: FieldValue.serverTimestamp() });
+  } catch (error) {
+    if (error && (error.code === 5 || /NOT_FOUND/.test(String(error.message)))) return { status: "skipped", reason: "no_ranking" };
+    throw error;
+  }
+  log(JSON.stringify({ rankingRefresh: { users: ranking.length } }));
+  return { status: "ok", users: ranking.length };
 }
 
 /* ----- 1日1回の処理（13:00 以降。同じ日は1回だけ） ----- */
@@ -298,18 +380,18 @@ export async function runDailyJobs({ db, now = new Date(), log = console.log, st
   /* 2〜4. 利息・返済期限切れ・追加ボーナス（必要な人だけ書き込む） */
   const usersSnap = await db.collection("users").select("uid", "coins", "bank", "stocks", "bonus500Granted").get();
   const finalData = new Map();
-  Object.assign(result, { users: usersSnap.size, interestUsers: 0, interestTotal: 0, autoRepaid: 0, autoRepaidTotal: 0, bonusGranted: 0 });
+  Object.assign(result, { users: usersSnap.size, interestUsers: 0, interestTotal: 0, autoRepaid: 0, autoRepaidTotal: 0, bonusGranted: 0, taxUsers: 0, taxTotal: 0 });
 
   for (const userDoc of usersSnap.docs) {
     const data = userDoc.data();
     finalData.set(userDoc.id, data);
-    if (!applyDailyUserUpdate(data, today, now)) continue;
+    if (!applyDailyUserUpdate(data, today, now, prices)) continue;
     try {
       const outcome = await db.runTransaction(async (transaction) => {
         const fresh = await transaction.get(userDoc.ref);
         if (!fresh.exists) return null;
         const freshData = fresh.data();
-        const change = applyDailyUserUpdate(freshData, today, now);
+        const change = applyDailyUserUpdate(freshData, today, now, prices);
         if (change) transaction.update(userDoc.ref, change.fields);
         return { change, data: { ...freshData, ...(change ? change.fields : {}) } };
       });
@@ -320,6 +402,7 @@ export async function runDailyJobs({ db, now = new Date(), log = console.log, st
       if (change.interest > 0) { result.interestUsers++; result.interestTotal += change.interest; }
       if (change.repaid) { result.autoRepaid++; result.autoRepaidTotal += change.repaid.amount; }
       if (change.bonus) result.bonusGranted++;
+      if (change.tax > 0) { result.taxUsers++; result.taxTotal += change.tax; }
     } catch (error) {
       result.errors.push(`user ${userDoc.id}: ${error.message || error}`);
     }
@@ -337,9 +420,20 @@ export async function runDailyJobs({ db, now = new Date(), log = console.log, st
     users: ranking,
     userCount: ranking.length,
     updatedAt: FieldValue.serverTimestamp(),
+    liveUpdatedAt: FieldValue.serverTimestamp(), /* 画面に出す「最終更新」。9:00〜16:00 の1時間おきの更新（refreshAssetRanking）でも更新する */
     updatedBy: "github-actions"
   });
   result.rankingUsers = ranking.length;
+  /* 経済の状態の毎日の記録（1日1点。管理者の画面の推移に使う。失敗しても、今日の処理は止めない） */
+  try {
+    const histRef = db.collection("economyStats").doc("history");
+    const snap = await histRef.get();
+    const points = (snap.exists && Array.isArray(snap.data().points) ? snap.data().points : []).filter((p) => p && p.date !== today);
+    points.push({ date: today, ...summarizeEconomy(ranking), interestUsers: result.interestUsers, interestTotal: result.interestTotal, autoRepaidTotal: result.autoRepaidTotal, bonusGranted: result.bonusGranted, taxUsers: result.taxUsers, taxTotal: result.taxTotal });
+    await histRef.set({ points: points.slice(-ECONOMY_HISTORY_DAYS), updatedAt: FieldValue.serverTimestamp(), updatedBy: "github-actions" });
+  } catch (error) {
+    result.errors.push(`economyStats: ${error.message || error}`);
+  }
   result.status = result.errors.length ? "error" : "ok";
   log(JSON.stringify({ dailyJobs: { ...result, news: result.news.map((n) => `${n.code}:${n.kind}`), events: result.events.map((e) => `${e.code}:${e.kind}`) } }));
   return result;

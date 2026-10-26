@@ -61,7 +61,7 @@ service cloud.firestore {
     //   gameInvites：送った人・送られた人だけ／fcmTokens：アプリからは読まない（通知サーバーだけが読む）
     //   gameRooms・gameRoomOwners：専用のルールで判定（gameRooms はロビー表示のため読み取りは今まで通り許可）
     function hasDedicatedReadRules(collection) {
-      return collection in ['messages', 'groups', 'fcmTokens', 'gameInvites', 'gameRooms', 'gameRoomOwners', 'yuslotSeats'];
+      return collection in ['messages', 'groups', 'fcmTokens', 'gameInvites', 'gameRooms', 'gameRoomOwners', 'yuslotSeats', 'lotteryEntries', 'lotteryRounds', 'bankujiRounds', 'bankujiEntries', 'bankujiPasses', 'bankujiApply', 'economyStats', 'martIndex', 'yuslotKaku', 'yuslotPrefs', 'coinTransfers', 'yuslotRank', 'yuslotBattle', 'yuslotYacht', 'yuslotKeshi', 'yuslotKeshiLeague'];
     }
 
     // 下のコレクションは管理者だけが読める
@@ -81,7 +81,29 @@ service cloud.firestore {
         'races', 'raceLogs', 'raceBets',
         // 🎰 ゆうワールド：公開設定と着席は通知 Worker（サービスアカウント）だけが書く。ブラウザからは書けない
         //   worldConfig：公開/非公開（最上位管理者の操作を受けて Worker が書く）／yuslotSeats：着席の予約・解放は Worker だけ
-        'worldConfig', 'yuslotSeats'];
+        'worldConfig', 'yuslotSeats',
+        // 🎟 ゆう宝くじ売り場：購入枚数（lotteryEntries）と抽選結果（lotteryRounds）は通知 Worker（サービスアカウント）だけが書く
+        'lotteryEntries', 'lotteryRounds',
+        // 🎊 ゆう番くじ：売れた番号・景品の残り（bankujiRounds）、買った人の券と景品（bankujiEntries）、整理券の抽選（bankujiPasses）・申込（bankujiApply）は Worker だけが書く
+        'bankujiRounds', 'bankujiEntries', 'bankujiPasses', 'bankujiApply',
+        // 📊 経済の状態の毎日の記録（economyStats）は、毎日13:00の処理（GitHub Actions）が書く。管理者は Worker 経由で見る（ブラウザからは読み書きできない）
+        'economyStats',
+        // 🏪 ゆうマート：出品・売れた記録・監視ログ（martIndex）は Worker だけが書く
+        'martIndex',
+        // 🌈 ゆうスロ確変台：その日の枠・申込（yuslotKaku）と通知の好み（yuslotPrefs）は通知 Worker（サービスアカウント）だけが書く
+        'yuslotKaku', 'yuslotPrefs',
+        // 💸 コインの送金（管理者の承認制）：申請と状態は通知 Worker（サービスアカウント）だけが書く
+        'coinTransfers',
+        // 🏅 ゆうスロの会員ランク：週の始まりの累計・今週のランクは通知 Worker（サービスアカウント）だけが書く
+        'yuslotRank',
+        // 🎫 先着ゲーム：その日の記録とランキング（yuslotBattle）は通知 Worker（サービスアカウント）だけが書く
+        'yuslotBattle',
+        // 🎲 ヨット：1人ひとりのゲームの途中経過・点数と週間ランキング（yuslotYacht）は通知 Worker（サービスアカウント）だけが書く
+        'yuslotYacht',
+        // 🧽 消しバト：1人ひとりの消しゴム（買ったパーツ・付けているパーツ・色）は通知 Worker（サービスアカウント）だけが書く
+        'yuslotKeshi',
+        // 🏆 消しバトのリーグ戦：週の戦績（yuslotKeshiLeague）は通知 Worker（サービスアカウント）だけが書く
+        'yuslotKeshiLeague'];
     }
 
     // ===== もとのルール（管理者用・自動処理用・廃止したコレクション・専用ルールのあるコレクション以外は今まで通り） =====
@@ -157,7 +179,7 @@ service cloud.firestore {
               && !hasEconomyFields(request.resource.data))
             || isAdminRenameCreate());
       // 更新：自分のデータ（uid が自分）だけ。他人の users は書き換えられない（isOwnUserDoc で所有を確認）。
-      //   経済項目は1つも変えられない（コイン・銀行・株・累計賭け金・ボーナス・ログインボーナスは Worker だけが変える）。
+      //   経済項目は1つも変えられない（コイン・銀行・株・累計賭け金・ボーナス・ログインボーナス・ゆうスロの記録は Worker だけが変える）。
       allow update: if signedIn() && isOwnUserDoc() && request.resource.data.get('uid', '') == request.auth.uid
         && !economyFieldsChanged();
       // 削除：自分のデータだけ（名前変更の引き継ぎは Worker が消す。管理者の名前強制変更は別の条件）
@@ -169,7 +191,11 @@ service cloud.firestore {
 
       // 経済項目（お金に関わる項目）。ブラウザからは作成・変更できない
       function economyFields() {
-        return ['coins', 'bank', 'stocks', 'totalBetAmount', 'bonus500Granted', 'bonus500GrantedAt', 'lastLoginBonusDate'];
+        return ['coins', 'bank', 'stocks', 'totalBetAmount', 'bonus500Granted', 'bonus500GrantedAt', 'lastLoginBonusDate',
+          // 🎰 ゆうスロの記録（有料の回転数・使ったコイン。会員ランクに使う）。Worker だけが足す
+          'slotSpins', 'slotWagered', 'slotKakuSpins', 'slotKakuWagered',
+          // 🥷 スリ対策：防犯グッズ（guards）・スリの被害の記録（theft）・スリの通知の設定（theftPush）は Worker・毎日の処理だけが書く
+          'guards', 'theft', 'theftPush'];
       }
       function hasEconomyFields(data) {
         return data.keys().hasAny(economyFields());
@@ -308,10 +334,11 @@ service cloud.firestore {
       function isGroupMember(g) {
         return myName() != '' && myName() in g.get('members', []);
       }
-      // メンバーが変えてよいのは、チャットの活動まわりの項目だけ（メンバー構成・名前・管理者は変えない）
+      // メンバーが変えてよいのは、チャットの活動まわりの項目だけ（メンバー構成・名前・管理者は変えない）。
+      // アプリは、メッセージを送るとき、同じ書き込みで「最新メッセージ（lastMessage〜）」と既読を更新する。管理者でないメンバーも送れるよう、その項目をここに含める
       function memberChatFieldsOnly() {
         return request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly(['lastMessage', 'lastMessageAt', 'lastMessageSenderUid', 'lastReadAt', 'updatedAt']);
+          .hasOnly(['lastMessage', 'lastMessageAt', 'lastMessageSenderUid', 'lastMessageId', 'lastMessageSender', 'lastMessagePreview', 'lastMessageHasImage', 'lastReadAt', 'updatedAt']);
       }
       // 自分だけを members から外す（他の人は増やさない・減らさない）。既読の記録も一緒に消す
       function memberSelfLeave() {
@@ -396,6 +423,76 @@ service cloud.firestore {
       allow read: if false;
     }
 
+    // ===== 🎟 ゆう宝くじ売り場（lotteryEntries／lotteryRounds） =====
+    // 購入・抽選・支払いは通知 Worker（サービスアカウント）だけ。ブラウザからは読み書きできない
+    // （誰がいくつ買ったか・抽選の中身を直接いじったり覗いたりできないように。アプリは Worker 経由で表示する）
+    match /lotteryEntries/{entryId} {
+      allow read: if false;
+    }
+    match /lotteryRounds/{roundId} {
+      allow read: if false;
+    }
+
+    // ===== 🎊 ゆう番くじ（bankujiRounds／bankujiEntries／bankujiPasses／bankujiApply） =====
+    // 景品の残り・誰が何を引いたか・整理券の抽選は通知 Worker（サービスアカウント）だけ。ブラウザからは読み書きできない
+    // （景品の残り本数を覗いて有利に買う・景品を書き換える・整理券を自分で作ることができないように。アプリは Worker 経由で表示する）
+    match /bankujiRounds/{roundId} {
+      allow read: if false;
+    }
+    match /bankujiEntries/{entryId} {
+      allow read: if false;
+    }
+    match /bankujiPasses/{passId} {
+      allow read: if false;
+    }
+    match /bankujiApply/{applyId} {
+      allow read: if false;
+    }
+
+    // ===== 🏪 ゆうマート（martIndex） =====
+    // 出品・値下げ依頼・売れた記録・監視ログは通知 Worker（サービスアカウント）だけ。ブラウザからは読み書きできない（Worker 経由で表示する）
+    match /martIndex/{docId} {
+      allow read: if false;
+    }
+
+    // ===== 📊 経済の状態（economyStats） =====
+    // コインの総量・分布の毎日の記録。書くのは毎日13:00の処理（サービスアカウント）だけ。ブラウザからは読み書きできない
+    // （誰が見られるかをアプリ側に任せない。管理者の画面は Worker の economyReport 経由で表示する）
+    match /economyStats/{statId} {
+      allow read: if false;
+    }
+
+    // ===== 🌈 ゆうスロ確変台（yuslotKaku／yuslotPrefs） =====
+    // 確変台の枠・申込・抽選結果と、通知の好みは通知 Worker（サービスアカウント）だけ。ブラウザからは読み書きできない
+    // （枠を勝手に取る・抽選結果を書き換える・他人の申込を覗くことができないように。アプリは Worker 経由で表示する）
+    match /yuslotKaku/{dayId} {
+      allow read: if false;
+    }
+    match /yuslotPrefs/{uid} {
+      allow read: if false;
+    }
+
+    // ===== 💸 コインの送金（coinTransfers） =====
+    // 申請（誰から誰へ・いくら）と状態は通知 Worker（サービスアカウント）だけ。ブラウザからは読み書きできない
+    // （自分で承認する・金額を書き換える・他人の送金を覗くことができないように。アプリは Worker 経由で表示する）
+    match /coinTransfers/{transferId} {
+      allow read: if false;
+    }
+
+    // ===== 🏅 ゆうスロの会員ランク（yuslotRank） =====
+    // 全員のランク・週の始まりの累計は通知 Worker（サービスアカウント）だけ。ブラウザからは読み書きできない
+    // （自分のランクを書き換える・他人のランクや使った量を覗くことができないように。アプリは Worker 経由で自分の分だけ表示する）
+    match /yuslotRank/{docId} {
+      allow read: if false;
+    }
+
+    // ===== 🎫 先着ゲーム（yuslotBattle） =====
+    // 一人ひとりの記録（スタート時刻・タイム）と、ランキングの元データ（_board）は通知 Worker（サービスアカウント）だけ。ブラウザからは読み書きできない
+    // （自分のタイムを書き換える・ランキングを書き換える・他人の記録を覗くことができないように。アプリは Worker 経由で表示する）
+    match /yuslotBattle/{docId} {
+      allow read: if false;
+    }
+
     // ============================================================
     // 第3段階：ゲーム・ユーザー作成
     // ============================================================
@@ -411,13 +508,20 @@ service cloud.firestore {
 
       allow create: if signedIn()
         && request.resource.data.get('ownerUid', '') == request.auth.uid
-        && request.resource.data.get('memberUids', []).hasOnly([request.auth.uid]);
+        && request.resource.data.get('memberUids', []).hasOnly([request.auth.uid])
+        && !('yacht' in request.resource.data)
+        && !('keshi' in request.resource.data);
 
+      // 🎲 ヨットの対戦の進み（yacht：サイコロの目・点数・手番）と、🥊 消しバトの対戦の進み（keshi：消しゴムの位置・勝敗・手番）は、通知 Worker（サービスアカウント）だけが書く。ブラウザからは変えられない
       allow update: if signedIn() && (
-        (request.auth.uid in resource.data.get('memberUids', []))
-        || isJoiningGameRoom()
+        ((request.auth.uid in resource.data.get('memberUids', [])) && yachtUntouched())
+        || (isJoiningGameRoom() && yachtUntouched())
         || invitedSelfRemoveOnly()
       );
+
+      function yachtUntouched() {
+        return !request.resource.data.diff(resource.data).affectedKeys().hasAny(['yacht', 'keshi']);
+      }
 
       allow delete: if signedIn() && (
         isGameRoomOwner(resource.data)
@@ -457,7 +561,8 @@ service cloud.firestore {
     // 作成：送り主が自分（fromUid が自分）で、はじめは pending
     // 更新・削除：当事者（fromUid か toUid が自分）だけ
     match /gameInvites/{inviteId} {
-      allow read: if signedIn() && (resource.data.get('toUid', '') == request.auth.uid || resource.data.get('fromUid', '') == request.auth.uid);
+      // resource == null：まだ無い招待を調べる読み取り（招待を作る前の確認）。これを許さないと、招待を作るトランザクションが必ず拒否される
+      allow read: if signedIn() && (resource == null || resource.data.get('toUid', '') == request.auth.uid || resource.data.get('fromUid', '') == request.auth.uid);
       allow create: if signedIn()
         && request.resource.data.get('fromUid', '') == request.auth.uid
         && request.resource.data.get('status', '') == 'pending';

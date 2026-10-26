@@ -122,6 +122,7 @@ function testCase(expectation, label, auth, method, docPath, { data, existing } 
   return { label, tc };
 }
 
+const groupBase = { name: "g", owner: "owner", ownerUid: "someoneElse", members: ["alice", "owner"] };   // 管理者（owner）でない alice がメンバー
 const TEST_CASES = [
   // 管理者は管理操作ができる
   testCase("ALLOW", "管理者：手動レースの作成", admin, "create", "derbyManualRaces/2030-01-01-m1200", { data: manualRace }),
@@ -160,6 +161,72 @@ const TEST_CASES = [
   testCase("DENY", "yuslotSeats：一般が勝手に着席する", userA, "create", "yuslotSeats/yurush", { data: { uid: userA.uid, nonce: "x", delta: 0, flushedTotal: 0 } }),
   testCase("DENY", "yuslotSeats：他人の着席を書き換えてコインを増やす", userA, "update", "yuslotSeats/yubasic", { data: { uid: userA.uid, delta: 1000000 }, existing: { uid: "someoneElse", nonce: "n1", delta: 0 } }),
   testCase("DENY", "yuslotSeats：着席を削除して解放する", userA, "delete", "yuslotSeats/yubasic", { existing: { uid: userA.uid, nonce: "n1", delta: 0 } }),
+  // 🎟 ゆう宝くじ：購入枚数（lotteryEntries）・抽選結果（lotteryRounds）はサーバー（通知 Worker）だけ。ブラウザからは読み書きできない
+  testCase("DENY", "lotteryEntries：本人でも購入枚数を直接読めない（Worker 経由だけ）", userA, "get", `lotteryEntries/2030-01-04_${userA.uid}`, { existing: { uid: userA.uid, round: "2030-01-04", count: 3 } }),
+  testCase("DENY", "lotteryEntries：最上位管理者でも直接読めない", admin, "get", `lotteryEntries/2030-01-04_${userA.uid}`, { existing: { uid: userA.uid, round: "2030-01-04", count: 3 } }),
+  testCase("DENY", "lotteryEntries：購入枚数を勝手に増やす（確率の水増し）", userA, "update", `lotteryEntries/2030-01-04_${userA.uid}`, { data: { uid: userA.uid, round: "2030-01-04", count: 100000 }, existing: { uid: userA.uid, round: "2030-01-04", count: 3 } }),
+  testCase("DENY", "lotteryEntries：タダで宝くじを買う（作成）", userA, "create", `lotteryEntries/2030-01-04_${userA.uid}`, { data: { uid: userA.uid, round: "2030-01-04", count: 200 } }),
+  testCase("DENY", "lotteryEntries：購入枚数を削除する", userA, "delete", `lotteryEntries/2030-01-04_${userA.uid}`, { existing: { uid: userA.uid, round: "2030-01-04", count: 3 } }),
+  testCase("DENY", "lotteryRounds：抽選結果を直接読めない", userA, "get", "lotteryRounds/2030-01-04", { existing: { round: "2030-01-04", status: "open", tickets: 3 } }),
+  testCase("DENY", "lotteryRounds：抽選結果を書き換えて当選する", userA, "update", "lotteryRounds/2030-01-04", { data: { status: "done", winners: [{ uid: userA.uid, tier: "1等", amount: 999999 }] }, existing: { round: "2030-01-04", status: "open" } }),
+  // 🎊 ゆう番くじ：景品の残り・券・整理券はサーバー（通知 Worker）だけ。ブラウザからは読み書きできない
+  testCase("DENY", "bankujiRounds：景品の残り本数を直接読めない", userA, "get", "bankujiRounds/r1", { existing: { round: "r1", sold: 3, left: { A: 1 } } }),
+  testCase("DENY", "bankujiRounds：売れた番号・景品の残りを書き換える", userA, "update", "bankujiRounds/r1", { data: { round: "r1", sold: 0, left: { A: 1 } }, existing: { round: "r1", sold: 3, left: { A: 0 } } }),
+  testCase("DENY", "bankujiEntries：自分の券でも直接読めない（Worker 経由だけ）", userA, "get", `bankujiEntries/r1_${userA.uid}`, { existing: { uid: userA.uid, round: "r1", tickets: [1] } }),
+  testCase("DENY", "bankujiEntries：景品を勝手に増やす", userA, "update", `bankujiEntries/r1_${userA.uid}`, { data: { uid: userA.uid, round: "r1", tickets: [1], prizes: [{ id: "A" }] }, existing: { uid: userA.uid, round: "r1", tickets: [1] } }),
+  testCase("DENY", "bankujiEntries：タダで券を作る", userA, "create", `bankujiEntries/r1_${userA.uid}`, { data: { uid: userA.uid, round: "r1", tickets: [1], prizes: [{ id: "A" }] } }),
+  testCase("DENY", "bankujiPasses：整理券の抽選結果を直接読めない", userA, "get", "bankujiPasses/r1_2030-01-04", { existing: { round: "r1", winners: [] } }),
+  testCase("DENY", "bankujiPasses：自分を整理券の当選にする", userA, "create", "bankujiPasses/r1_2030-01-04", { data: { round: "r1", winners: [userA.uid] } }),
+  testCase("DENY", "bankujiApply：整理券の申込を直接作る", userA, "create", `bankujiApply/r1_2030-01-04_${userA.uid}`, { data: { round: "r1", day: "2030-01-04", uid: userA.uid } }),
+  testCase("DENY", "bankujiRounds：最上位管理者でもブラウザから書けない", admin, "update", "bankujiRounds/r1", { data: { status: "done" }, existing: { round: "r1", status: "selling" } }),
+  // 🏪 ゆうマート：出品・売れた記録は、サーバーだけが書く
+  testCase("DENY", "martIndex：出品の一覧を直接読めない", userA, "get", "martIndex/open", { existing: { json: "{}" } }),
+  testCase("DENY", "martIndex：出品を勝手に書き換える", userA, "update", "martIndex/open", { data: { json: "{\"L\":[]}" }, existing: { json: "{}" } }),
+  testCase("DENY", "martIndex：最上位管理者でもブラウザから書けない", admin, "update", "martIndex/open", { data: { json: "{}" }, existing: { json: "{}" } }),
+  // 📊 経済の状態：コインの総量・分布の記録は、サーバー（毎日13:00の処理）だけが書く。ブラウザからは読み書きできない
+  testCase("DENY", "economyStats：ふつうの人がコインの総量・分布の記録を読めない", userA, "get", "economyStats/history", { existing: { points: [] } }),
+  testCase("DENY", "economyStats：記録を書き換える", userA, "update", "economyStats/history", { data: { points: [{ date: "2030-01-04", total: 0 }] }, existing: { points: [] } }),
+  testCase("DENY", "economyStats：最上位管理者でもブラウザから読めない（Worker 経由だけ）", admin, "get", "economyStats/history", { existing: { points: [] } }),
+  // 🌈 ゆうスロ確変台：枠・申込（yuslotKaku）と通知の好み（yuslotPrefs）はサーバー（通知 Worker）だけ
+  testCase("DENY", "yuslotKaku：枠・申込を直接読めない", userA, "get", "yuslotKaku/2030-01-04", { existing: { day: "2030-01-04", machine: "yubasic", slots: [], app1: [] } }),
+  testCase("DENY", "yuslotKaku：自分を当選させる（枠の書き換え）", userA, "update", "yuslotKaku/2030-01-04", { data: { slots: [{ i: 0, uid: userA.uid, name: "a" }] }, existing: { day: "2030-01-04", machine: "yubasic", slots: [] } }),
+  testCase("DENY", "yuslotKaku：最上位管理者でもブラウザから書けない", admin, "update", "yuslotKaku/2030-01-04", { data: { draw1Done: true }, existing: { day: "2030-01-04", machine: "yubasic" } }),
+  testCase("DENY", "yuslotPrefs：通知の好みを直接読めない", userA, "get", `yuslotPrefs/${userA.uid}`, { existing: { uid: userA.uid, kakuNotify: { result1: true } } }),
+  testCase("DENY", "yuslotPrefs：他人の通知の好みを書き換える", userA, "update", "yuslotPrefs/someoneElse", { data: { kakuNotify: { result1: false } }, existing: { uid: "someoneElse", kakuNotify: { result1: true } } }),
+  // 💸 コインの送金：申請と状態（coinTransfers）はサーバー（通知 Worker）だけ
+  testCase("DENY", "coinTransfers：申請を直接読めない", userA, "get", "coinTransfers/t1", { existing: { senderUid: userA.uid, receiverUid: "uidB", amount: 100, status: "pending" } }),
+  testCase("DENY", "coinTransfers：自分で承認する", userA, "update", "coinTransfers/t1", { data: { status: "approved" }, existing: { senderUid: userA.uid, receiverUid: "uidB", amount: 100, status: "pending" } }),
+  testCase("DENY", "coinTransfers：最上位管理者でもブラウザから承認できない", admin, "update", "coinTransfers/t1", { data: { status: "approved" }, existing: { senderUid: "uidA", receiverUid: "uidB", amount: 100, status: "pending" } }),
+  testCase("DENY", "coinTransfers：勝手に申請を作る", userA, "create", "coinTransfers/t2", { data: { senderUid: userA.uid, receiverUid: "uidB", amount: 5, status: "pending" } }),
+  // 🏅 ゆうスロの会員ランク：全員のランク・累計（yuslotRank）はサーバー（通知 Worker）だけ
+  testCase("DENY", "yuslotRank：ランクを直接読めない", userA, "get", "yuslotRank/current", { existing: { weekStart: 1, ranks: {} } }),
+  testCase("DENY", "yuslotRank：自分のランクを書き換える", userA, "update", "yuslotRank/current", { data: { ranks: { [userA.uid]: 5 } }, existing: { weekStart: 1, ranks: {} } }),
+  // 🎫 先着ゲーム：一人ひとりの記録とランキングの元データ（yuslotBattle）はサーバー（通知 Worker）だけ
+  testCase("DENY", "yuslotBattle：ランキングの元データを直接読めない", userA, "get", "yuslotBattle/_board", { existing: { rows: [] } }),
+  testCase("DENY", "yuslotBattle：自分のタイムを書き換える", userA, "update", "yuslotBattle/" + userA.uid, { data: { ms: 1 }, existing: { day: "2030-01-04", d: true, ms: 9000 } }),
+  testCase("DENY", "yuslotBattle：最上位管理者でもブラウザから書けない", admin, "update", "yuslotBattle/_board", { data: { rows: [] }, existing: { rows: [] } }),
+  // 🎲 ヨット：途中経過（サイコロの目・点数）とランキングはサーバー（通知 Worker）だけ
+  testCase("DENY", "gameRooms：ヨットの進み（yacht）を参加者がブラウザから書き換える", userA, "update", "gameRooms/ry", { data: { yacht: { done: true, winner: 0 } }, existing: { gameType: "yacht", ownerUid: userA.uid, owner: "a", members: ["a", "b"], memberUids: [userA.uid, "uidB"], status: "playing" } }),
+  testCase("ALLOW", "gameRooms：ヨットの部屋でも、参加者が status を更新できる（yacht には触れない）", userA, "update", "gameRooms/ry", { data: { status: "waiting" }, existing: { gameType: "yacht", ownerUid: userA.uid, owner: "a", members: ["a", "b"], memberUids: [userA.uid, "uidB"], status: "playing" } }),
+  testCase("DENY", "gameRooms：消しバトの進み（keshi）を参加者がブラウザから書き換える", userA, "update", "gameRooms/rk", { data: { keshi: { done: true, winner: 0 } }, existing: { gameType: "keshi", ownerUid: userA.uid, owner: "a", members: ["a", "b"], memberUids: [userA.uid, "uidB"], status: "playing" } }),
+  testCase("ALLOW", "gameRooms：消しバトの部屋でも、参加者が status を更新できる（keshi には触れない）", userA, "update", "gameRooms/rk", { data: { status: "waiting" }, existing: { gameType: "keshi", ownerUid: userA.uid, owner: "a", members: ["a", "b"], memberUids: [userA.uid, "uidB"], status: "playing" } }),
+  testCase("DENY", "gameRooms：消しバトの進み（keshi）つきで部屋を作る", userA, "create", "gameRooms/rk2", { data: { gameType: "keshi", ownerUid: userA.uid, owner: "a", members: ["a"], memberUids: [userA.uid], status: "waiting", keshi: { done: true } } }),
+  testCase("ALLOW", "gameRooms：消しバトの部屋を、ふつうに作る", userA, "create", "gameRooms/rk3", { data: { gameType: "keshi", ownerUid: userA.uid, owner: "a", members: ["a"], memberUids: [userA.uid], status: "waiting" } }),
+  testCase("ALLOW", "groups：管理者でないメンバーが、メッセージ送信と同時に最新メッセージ・既読を更新（アプリの送信）", userAlice, "update", "groups/gm1", { data: { ...groupBase, lastMessageSenderUid: userAlice.uid, lastMessageId: "m1", lastMessageSender: "alice", lastMessagePreview: "こんにちは", lastMessageHasImage: false }, existing: groupBase }),
+  testCase("DENY", "groups：メンバーが最新メッセージの更新と一緒にグループ名を変える", userAlice, "update", "groups/gm2", { data: { ...groupBase, lastMessageId: "m1", name: "勝手に変更" }, existing: groupBase }),
+  // 🧽 消しバト：買ったパーツ・付けているパーツはサーバー（通知 Worker）だけ
+  testCase("DENY", "yuslotKeshiLeague：リーグの戦績を直接読めない", userA, "get", "yuslotKeshiLeague/2026-10-26", { existing: { setsDone: 3, p: {} } }),
+  testCase("DENY", "yuslotKeshiLeague：自分の勝ち数を書き換える", userA, "update", "yuslotKeshiLeague/2026-10-26", { data: { p: { [userA.uid]: { w: 99 } } }, existing: { setsDone: 3, p: {} } }),
+  testCase("DENY", "yuslotKeshiLeague：最上位管理者でもブラウザから書けない", admin, "update", "yuslotKeshiLeague/2026-10-26", { data: { settled: true }, existing: { setsDone: 3, p: {} } }),
+  testCase("DENY", "yuslotKeshi：自分の消しゴムを直接読めない", userA, "get", "yuslotKeshi/" + userA.uid, { existing: { owned: ["body:titan"] } }),
+  testCase("DENY", "yuslotKeshi：パーツを勝手に増やす", userA, "update", "yuslotKeshi/" + userA.uid, { data: { owned: ["body:titan", "weight:gold"] }, existing: { owned: [] } }),
+  testCase("DENY", "yuslotKeshi：最上位管理者でもブラウザから書けない", admin, "update", "yuslotKeshi/" + userA.uid, { data: { owned: ["body:titan"] }, existing: { owned: [] } }),
+  testCase("DENY", "yuslotYacht：自分のゲームを直接読めない", userA, "get", "yuslotYacht/" + userA.uid, { existing: { gid: "g", dice: [1, 2, 3, 4, 5] } }),
+  testCase("DENY", "yuslotYacht：自分の点数を書き換える", userA, "update", "yuslotYacht/" + userA.uid, { data: { total: 999 }, existing: { gid: "g", done: true, total: 10 } }),
+  testCase("DENY", "yuslotYacht：ランキングを直接読めない", userA, "get", "yuslotYacht/_week", { existing: { rows: [] } }),
+  testCase("DENY", "yuslotYacht：最上位管理者でもブラウザから書けない", admin, "update", "yuslotYacht/_week", { data: { rows: [] }, existing: { rows: [] } }),
+  testCase("DENY", "yuslotRank：最上位管理者でもブラウザから書けない", admin, "update", "yuslotRank/current", { data: { ranks: { x: 5 } }, existing: { weekStart: 1, ranks: {} } }),
+  testCase("DENY", "lotteryRounds：最上位管理者でもブラウザから書けない", admin, "update", "lotteryRounds/2030-01-04", { data: { status: "done" }, existing: { round: "2030-01-04", status: "open" } }),
   // お知らせ（announcements）：読み取りはログイン済みなら誰でも・作成/編集/削除は管理者だけ
   testCase("ALLOW", "一般：お知らせの読み取り", userA, "get", "announcements/a1", { existing: announcementDoc }),
   testCase("ALLOW", "管理者：お知らせの削除", admin, "delete", "announcements/a1", { existing: announcementDoc }),
@@ -176,6 +243,10 @@ const TEST_CASES = [
   testCase("ALLOW", "users：経済項目でない自分のデータ更新（オンライン・通知設定）", userA, "update", "users/alice", { data: { uid: userA.uid, coins: 1000, online: true }, existing: { uid: userA.uid, coins: 1000 } }),
   testCase("ALLOW", "users：ランキング（他人のデータの読み取り）", userA, "get", "users/bob", { existing: { uid: "bob", coins: 1000 } }),
   testCase("DENY", "users：他人の名前の書き換え", userA, "update", "users/bob", { data: { uid: "bob", name: "へんななまえ", coins: 1000 }, existing: { uid: "bob", name: "bob", coins: 1000 } }),
+  testCase("DENY", "users：ゆうスロの記録（回転数・使ったコイン）をブラウザから書き換える", userA, "update", "users/alice", { data: { uid: userA.uid, coins: 1000, slotSpins: 999999, slotWagered: 999999 }, existing: { uid: userA.uid, coins: 1000 } }),
+  testCase("DENY", "users：防犯グッズ（最強）をタダで自分に付ける", userA, "update", "users/alice", { data: { uid: userA.uid, coins: 1000, guards: { "2030-01-07": { lv: 5, paid: 0 } } }, existing: { uid: userA.uid, coins: 1000 } }),
+  testCase("DENY", "users：スリの被害の記録を消す", userA, "update", "users/alice", { data: { uid: userA.uid, coins: 1000, theft: { week: "2030-01-07", n: 0 } }, existing: { uid: userA.uid, coins: 1000, theft: { week: "2030-01-07", n: 3 } } }),
+  testCase("DENY", "users：新規登録でゆうスロの記録を入れる", userA, "create", "users/alice4", { data: { uid: userA.uid, name: "alice4", slotSpins: 999999 } }),
   testCase("DENY", "users：他人のコインの書き換え", userA, "update", "users/bob", { data: { uid: "bob", coins: 999999 }, existing: { uid: "bob", coins: 1000 } }),
   testCase("DENY", "users：他人のデータの削除", userA, "delete", "users/bob", { existing: { uid: "bob", coins: 1000 } }),
   testCase("DENY", "users：管理者でも他人の users を直接は書き換えられない（名前の強制変更以外）", admin, "update", "users/bob", { data: { uid: "bob", coins: 1 }, existing: { uid: "bob", coins: 1000 } }),

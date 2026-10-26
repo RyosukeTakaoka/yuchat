@@ -100,7 +100,14 @@ async function main() {
     roomEvil: `roomverify-${stamp}`,
     userMismatch: `uverify-mismatch-${stamp}`,
     worldCfgEvil: `worldcfgverify-${stamp}`,
-    seatEvil: `seatverify-${stamp}`
+    seatEvil: `seatverify-${stamp}`,
+    lotteryEntryEvil: `lotteryverify-${stamp}`,
+    lotteryRoundEvil: `lotteryroundverify-${stamp}`,
+    kakuEvil: `kakuverify-${stamp}`,
+    prefsEvil: `prefsverify-${stamp}`,
+    transferEvil: `transferverify-${stamp}`,
+    rankEvil: `rankverify-${stamp}`,
+    battleEvil: `battleverify-${stamp}`
   };
   const cleanupRefs = [
     db.doc(`derbyManualRaces/${ids.closedRace}`),
@@ -116,7 +123,14 @@ async function main() {
     db.doc(`gameRooms/${ids.roomEvil}`),
     db.doc(`users/${ids.userMismatch}`),
     db.doc(`worldConfig/${ids.worldCfgEvil}`),
-    db.doc(`yuslotSeats/${ids.seatEvil}`)
+    db.doc(`yuslotSeats/${ids.seatEvil}`),
+    db.doc(`lotteryEntries/${ids.lotteryEntryEvil}`),
+    db.doc(`lotteryRounds/${ids.lotteryRoundEvil}`),
+    db.doc(`yuslotKaku/${ids.kakuEvil}`),
+    db.doc(`yuslotPrefs/${ids.prefsEvil}`),
+    db.doc(`coinTransfers/${ids.transferEvil}`),
+    db.doc(`yuslotRank/${ids.rankEvil}`),
+    db.doc(`yuslotBattle/${ids.battleEvil}`)
   ];
 
   const results = [];
@@ -154,7 +168,7 @@ async function main() {
     const remove = (docPath) => call("DELETE", `${BASE}/${docPath}`);
     const get = (docPath, token) => call("GET", `${BASE}/${docPath}`, undefined, token);
     const check = async (label, expected, promise) => { const r = await promise; record(label, expected, r.status, r.text); };
-    /* 公開直後の反映待ちを考えて、拒否が返るまで確かめ直す（廃止したイベント機能の確認だけに使う） */
+    /* 公開直後の反映待ちを考えて、拒否が返るまで確かめ直す（廃止したイベント機能・宝くじの確認に使う） */
     const checkDeniedAfterPropagation = async (label, attempt, onAllowed) => {
       const r = await waitForDeny(attempt, { onAllowed });
       if (r.tries > 1) propagationNotes.push(`${label}：${r.tries}回目（約${Math.round(r.waitedMs / 1000)}秒後）に${r.status === "DENY" ? "拒否を確認" : "最後まで拒否にならず"}`);
@@ -189,6 +203,39 @@ async function main() {
     await check("ゆうスロの公開設定をブラウザから書き換える", "DENY", create("worldConfig", ids.worldCfgEvil, { yuslotPublished: true }));
     await check("ゆうスロの着席をブラウザから直接読む", "DENY", get(`yuslotSeats/${ids.seatEvil}`));
     await check("ゆうスロにブラウザから勝手に着席する", "DENY", create("yuslotSeats", ids.seatEvil, { uid: TEST_UID, nonce: "x", delta: 1000000, flushedTotal: 0 }));
+
+    /* 🎟 ゆう宝くじ：購入枚数・抽選結果はサーバー（通知 Worker）だけ。ブラウザからは書けず、読めもしない。
+       公開直後は古いルールで判定されることがある（反映に最大1分ほど）ので、イベントの確認と同じく、拒否が返るまで確かめ直す。
+       古いルールのまま書き込めてしまったときは、確認用の文書をその場で消してから確かめ直す */
+    const lotteryEntryRef = db.doc(`lotteryEntries/${ids.lotteryEntryEvil}`);
+    const lotteryRoundRef = db.doc(`lotteryRounds/${ids.lotteryRoundEvil}`);
+    await checkDeniedAfterPropagation("宝くじをタダで買う（購入枚数をブラウザから作る）", () => create("lotteryEntries", ids.lotteryEntryEvil, { uid: TEST_UID, name: "x", round: "2030-01-04", count: 200 }), () => lotteryEntryRef.delete());
+    await checkDeniedAfterPropagation("宝くじの購入枚数をブラウザから直接読む", () => get(`lotteryEntries/${ids.lotteryEntryEvil}`));
+    await checkDeniedAfterPropagation("宝くじの抽選結果をブラウザから書き換える", () => create("lotteryRounds", ids.lotteryRoundEvil, { round: "2030-01-04", status: "done", winners: [] }), () => lotteryRoundRef.delete());
+    await checkDeniedAfterPropagation("宝くじの抽選結果をブラウザから直接読む", () => get(`lotteryRounds/${ids.lotteryRoundEvil}`));
+
+    /* 🌈 ゆうスロ確変台：枠・申込（yuslotKaku）と通知の好み（yuslotPrefs）もサーバー（通知 Worker）だけ。宝くじと同じく、反映の遅れを見込んで確かめ直す */
+    const kakuRef = db.doc(`yuslotKaku/${ids.kakuEvil}`);
+    const prefsRef = db.doc(`yuslotPrefs/${ids.prefsEvil}`);
+    await checkDeniedAfterPropagation("確変台の枠をブラウザから書き換える", () => create("yuslotKaku", ids.kakuEvil, { day: "2030-01-04", machine: "yubasic", slots: [] }), () => kakuRef.delete());
+    await checkDeniedAfterPropagation("確変台の枠・申込をブラウザから直接読む", () => get(`yuslotKaku/${ids.kakuEvil}`));
+    await checkDeniedAfterPropagation("通知の好みをブラウザから書き換える", () => create("yuslotPrefs", ids.prefsEvil, { uid: TEST_UID, kakuNotify: { result1: false } }), () => prefsRef.delete());
+    await checkDeniedAfterPropagation("通知の好みをブラウザから直接読む", () => get(`yuslotPrefs/${ids.prefsEvil}`));
+
+    /* 💸 コインの送金：申請と状態（coinTransfers）もサーバー（通知 Worker）だけ */
+    const transferRef = db.doc(`coinTransfers/${ids.transferEvil}`);
+    await checkDeniedAfterPropagation("送金の申請をブラウザから作る（承認済みにする）", () => create("coinTransfers", ids.transferEvil, { senderUid: TEST_UID, receiverUid: "x", amount: 100, status: "approved" }), () => transferRef.delete());
+    await checkDeniedAfterPropagation("送金の申請をブラウザから直接読む", () => get(`coinTransfers/${ids.transferEvil}`));
+
+    /* 🏅 ゆうスロの会員ランク：全員のランク・累計（yuslotRank）もサーバー（通知 Worker）だけ */
+    const rankRef = db.doc(`yuslotRank/${ids.rankEvil}`);
+    await checkDeniedAfterPropagation("自分のランクをブラウザから書く", () => create("yuslotRank", ids.rankEvil, { weekStart: 1, ranks: { [TEST_UID]: 5 } }), () => rankRef.delete());
+    await checkDeniedAfterPropagation("全員のランクをブラウザから直接読む", () => get(`yuslotRank/${ids.rankEvil}`));
+
+    /* 🎫 先着ゲーム：一人ひとりの記録とランキングの元データ（yuslotBattle）もサーバー（通知 Worker）だけ */
+    const battleRef = db.doc(`yuslotBattle/${ids.battleEvil}`);
+    await checkDeniedAfterPropagation("自分のタイムをブラウザから書く", () => create("yuslotBattle", ids.battleEvil, { day: "2026-10-21", d: true, ms: 1, g: 0 }), () => battleRef.delete());
+    await checkDeniedAfterPropagation("先着ゲームの記録をブラウザから直接読む", () => get(`yuslotBattle/${ids.battleEvil}`));
 
     /* ④ 読み取りと、管理用以外のデータ（今まで通りのルール） */
     await check("手動レースの読み取り", "ALLOW", get(`derbyManualRaces/${ids.closedRace}`));

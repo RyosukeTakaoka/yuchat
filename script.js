@@ -16,7 +16,13 @@ import {
   createRaceStage,
   getHorseColors,
   RACE_SHOW_MAX_SECONDS
-} from "./derby-show.js?v=20261006-derby";
+} from "./derby-show.js?v=20261026-yacht9";
+
+/* ゆうダービーの自分の馬券に合わせた演出（見せるだけ。結果・払い戻しは決めない） */
+import { betTrack, describeMiss, myMoves, totalPayout } from "./derby-extra.js?v=20261026-yacht9";
+
+/* 🥷 スリと防犯グッズ（Worker と同じ表。見せるだけ・買うのは Worker） */
+import { THEFT_MIN_TOTAL, THEFT_GUARDS, THEFT_GUARD_SALE_START_MS, guardPriceOf, weekStartOf, nextWeekStartOf } from "./yuu-theft.js?v=20261026-yacht9";
 
 /* ゆうダービーの固定オッズ（derby-runner と同じ計算） */
 import {
@@ -34,10 +40,22 @@ import {
 /* 🎡 ゆうワールド（ゆうスロなどのお店）。残高・抽選・公開・営業時間の判定はすべて Worker 任せ（Firebase には触らない） */
 import {
   initYuWorld, openYuWorldView, stopYuWorldView
-} from "./yuworld.js?v=20261015-yuworld3";
+} from "./yuworld.js?v=20261026-yuworld54";
+import { initYuMart, openYuMartView, stopYuMartView } from "./yumart.js?v=20261026-ltd10";
+import { renderYachtRoom } from "./yuyacht.js?v=20261026-yacht6";
+import { renderKeshiRoom } from "./yukeshi-room.js?v=20261026-ltd10";
+
+/* 💸 コインの送金（申請は本人・OK/却下は管理者）。中身の確定は Worker */
+import { transferInit, transferOpenUser, transferOpenAdmin, transferReset } from "./yutransfer.js?v=20261020-transfer1";
+/* 📨 友達に紹介（ヘッダーの赤いボタン。端末の共有画面でリンクを送る） */
+import { inviteInit } from "./yuinvite.js?v=20261021-invite1";
+/* 🌈 確変台の当選者（管理者だけ） */
+import { kakuWinnersInit, kakuWinnersOpen, kakuWinnersReset } from "./yukakuwinners.js?v=20261021-winners1";
+import { keshiEnrollInit, keshiEnrollOpen, keshiEnrollReset } from "./yukeshi-admin.js?v=20261026-ltd10";
+import { economyAdminInit, economyAdminOpen, economyAdminReset } from "./yueconomy-admin.js?v=20261024-econ2";
 
 import {
-  getFirestore, collection, addDoc, getDocs, getDoc, doc, setDoc,
+  getFirestore, initializeFirestore, collection, addDoc, getDocs, getDoc, doc, setDoc,
   updateDoc, deleteDoc, query, where, onSnapshot, orderBy, limit, arrayUnion, arrayRemove, deleteField,
   serverTimestamp, writeBatch, runTransaction, or, and, startAfter,
   getAggregateFromServer, count as aggregateCount, sum as aggregateSum
@@ -76,7 +94,9 @@ const VAPID_PUBLIC_KEY =
 const NOTIFY_ENDPOINT = "https://yuuchat-notify.yuchin08092010.workers.dev/notify";
 
 const firebaseApp = initializeApp(firebaseConfig);
-const db = getFirestore(firebaseApp);
+/* 端末や回線によって Firestore の通常の接続（WebChannel）が通らず、読み書きが返事待ちのまま止まることがある。
+   通らないときだけ、自動で別の方式（ロングポーリング）に切り替える */
+const db = initializeFirestore(firebaseApp, { experimentalAutoDetectLongPolling: true });
 const auth = getAuth(firebaseApp);
 
 /* =========================================================
@@ -225,6 +245,7 @@ const userManageView = document.getElementById("userManageView");
 const economyView = document.getElementById("economyView");
 const economyContent = document.getElementById("economyContent");
 const yuworldView = document.getElementById("yuworldView");
+const martView = document.getElementById("martView");
 
 const derbyCountdown = document.getElementById("derbyCountdown");
 const raceTrack = document.getElementById("raceTrack");
@@ -332,9 +353,19 @@ function logFirebaseError(label, error) {
 }
 
 /* Firebase のエラーを、原因が分かるメッセージにする */
+/* 返事が来ないまま止まらないように、時間を決めて待つ（時間が来たら code 付きのエラーにする） */
+function withTimeout(promise, ms, code) {
+  let timer;
+  return Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(Object.assign(new Error(code), { code })), ms); })])
+    .finally(() => clearTimeout(timer));
+}
+
 function describeFirebaseError(error, fallback) {
   const code = String(error?.code || "").replace(/^(auth|firestore)\//, "");
   const message = String(error?.message || "");
+
+  if (code === "app-timeout-check") return "名前の確認に時間がかかっています。通信の状態を確かめて、もう一度「ゆうChatを始める」を押してください。";
+  if (code === "app-timeout-save") return "名前の保存に時間がかかっています。通信の状態を確かめて、もう一度「ゆうChatを始める」を押してください（保存できていれば、そのまま入れます）。";
 
   if (code === "unavailable" || code === "network-request-failed" || /offline/i.test(message)) {
     return "通信できませんでした。インターネット接続を確認して、もう一度お試しください。";
@@ -761,7 +792,7 @@ startChatButton?.addEventListener("click", async () => {
     /* 1. 名前が使えるか確認 */
     let existing;
     try {
-      existing = await getDoc(doc(db, "users", name));
+      existing = await withTimeout(getDoc(doc(db, "users", name)), 12000, "app-timeout-check");
     } catch (error) {
       logFirebaseError("名前確認エラー", error);
       showError(nameError, describeFirebaseError(error, "名前を確認できませんでした。"));
@@ -818,7 +849,7 @@ async function enterAppAs(name, existingData, seq) {
   myProfileImageData = await normalizeProfileImage(existingData?.profileImage || "");
 
   try {
-    await saveUserProfile();
+    await withTimeout(saveUserProfile(), 15000, "app-timeout-save");
   } catch (error) {
     if (!existingData) {
       username = null;
@@ -3353,6 +3384,22 @@ async function updateFcmTokenUsername() {
 }
 
 /* メッセージを送ったあと、Worker に相手への通知を頼む（失敗してもメッセージ送信には影響しない） */
+/* 🎮 ゲームの招待の通知を、サーバーに頼む（失敗しても、招待そのものには影響しない） */
+async function requestGameInvitePush(inviteId) {
+  if (!NOTIFY_ENDPOINT || !currentUser || !inviteId) return;
+  try {
+    const idToken = await currentUser.getIdToken();
+    const response = await fetch(NOTIFY_ENDPOINT, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${idToken}` },
+      body: JSON.stringify({ inviteId })
+    });
+    if (!response.ok) console.warn("招待の通知の依頼に失敗:", response.status);
+  } catch (error) {
+    console.warn("招待の通知の依頼エラー:", error);
+  }
+}
+
 async function requestPushNotification(messageId) {
   if (!NOTIFY_ENDPOINT || !currentUser || !messageId) return;
   try {
@@ -3427,7 +3474,7 @@ function parseNotificationTarget(search) {
     const params = new URLSearchParams(search || "");
     const open = params.get("open");
     /* 🏇 ゆうダービー開始前・📢 新しいお知らせの通知は、その画面を開く */
-    if (open === "derby" || open === "announcements") return { open };
+    if (open === "derby" || open === "announcements" || open === "games" || open === "economy") return { open };   // games：ゲームの招待の通知（招待のバナーが出る画面）
     if (open !== "chat") return null;
     return { open: "chat", friendship: params.get("friendship") || null, group: params.get("group") || null };
   } catch (error) {
@@ -3620,7 +3667,7 @@ tabButtons.forEach((button) => {
 function switchView(view) {
   /* 👤 ユーザー管理は管理者だけ（タブも管理者にだけ表示） */
   if (view === "usermanage" && !isAdminUser()) view = "chat";
-  const views = { chat: chatView, derby: derbyView, economy: economyView, games: gamesView, yuworld: yuworldView, announcements: announcementsView, mypage: mypageView, usermanage: userManageView };
+  const views = { chat: chatView, derby: derbyView, economy: economyView, games: gamesView, yuworld: yuworldView, mart: martView, announcements: announcementsView, mypage: mypageView, usermanage: userManageView };
 
   Object.entries(views).forEach(([name, element]) => {
     if (!element) return;
@@ -3629,7 +3676,7 @@ function switchView(view) {
   });
 
   tabButtons.forEach((button) => {
-    button.classList.toggle("active", button.dataset.view === view);
+    button.classList.toggle("active", button.dataset.view === (view === "games" ? "yuworld" : view));   /* ゲームの画面は、ゆうワールドの中 */
   });
 
   if (view === "chat") { markSelectedChatAsRead(); renderFriends(); renderGroups(); }
@@ -3639,9 +3686,11 @@ function switchView(view) {
   /* ルーム一覧の監視はゲーム画面を開いている間だけ（戻ったときに最新の一覧を読み直す）。開いているルームの監視は続ける */
   if (view === "games") loadGameRooms();
   else stopGameRoomsSubscription();
-  if (view === "economy") openEconomyView();
+  if (view === "economy") { openEconomyView(); transferOpenUser(); }
   if (view === "yuworld") openYuWorldView();
   else stopYuWorldView();
+  if (view === "mart") openYuMartView();
+  else stopYuMartView();
   if (view === "announcements") openAnnouncementsView();
   else stopAnnouncementsSubscription();
   if (view === "usermanage") openUserManageView();
@@ -3649,11 +3698,40 @@ function switchView(view) {
 
 /* 🎡 ゆうワールド（ゆうスロ）を初期化する。トークン・ユーザー名・最上位管理者かどうかは呼ばれた時点の状態を使う */
 initYuWorld({
+  openGame: (type) => openGameFromWorld(type),
+  pendingInviteTypes: () => pendingGameInvites.map((invite) => invite.gameType),
   endpoint: NOTIFY_ENDPOINT.replace(/\/notify$/, "/yuslot"),
   getToken: () => currentUser.getIdToken(),
   getUsername: () => username,
   isTopAdmin: () => isAdminUser(),
   onSettled: () => { /* 精算後は既存の coins リスナーが users の残高を拾って各画面を更新する */ }
+});
+
+/* 🏪 ゆうマート */
+initYuMart({
+  endpoint: NOTIFY_ENDPOINT.replace(/\/notify$/, "/yuslot"),
+  getToken: () => currentUser.getIdToken(),
+  getUsername: () => username
+});
+
+/* 📨 友達に紹介 */
+inviteInit(document.getElementById("inviteButton"), (title, body) => showAppToast(title, body));
+
+/* 🌈 確変台の当選者（管理者だけ） */
+kakuWinnersInit({ callAdmin: (action, payload) => callAdminApi(action, payload), isAdmin: () => isAdminUser(), esc: (v) => escapeHTML(v) });
+keshiEnrollInit({ callAdmin: (action, payload) => callAdminApi(action, payload), isAdmin: () => isAdminUser(), esc: (v) => escapeHTML(v) });
+economyAdminInit({ callAdmin: (action, payload) => callAdminApi(action, payload), isAdmin: () => isAdminUser(), esc: (v) => escapeHTML(v) });
+
+/* 💸 コインの送金の画面 */
+transferInit({
+  callEconomy: (action, payload) => callEconomyApi(action, payload),
+  callAdmin: (action, payload) => callAdminApi(action, payload),
+  isLoggedIn: () => Boolean(currentUser && username),
+  isAdmin: () => isAdminUser(),
+  getMyCoins: () => myCoins,
+  getFriends: () => friendsData.map((f) => f.friend).filter(Boolean),
+  esc: (v) => escapeHTML(v),
+  toast: (title, body) => showAppToast(title, body)
 });
 
 /* =========================================================
@@ -3680,6 +3758,10 @@ logoutButton?.addEventListener("click", async () => {
     document.getElementById("derbyAdminPanel")?.classList.add("hidden");
     resetAnnouncementsState();
     resetUserManageState();
+    transferReset();
+    kakuWinnersReset();
+    keshiEnrollReset();
+    economyAdminReset();
     pendingGameInvites = [];
     gameInvitesInitialized = false;
     if (unsubscribeMyCoins) { unsubscribeMyCoins(); unsubscribeMyCoins = null; }
@@ -3800,9 +3882,9 @@ async function loadMyPageStats() {
 }
 
 /* 「🏆 総資産ランキング」（マイページ／ゆうダービー画面の両方から呼べる共通版）
-   ・毎日 13:00 に自動処理（derby-runner）が作るまとめ rankings/assets を1件読むだけ（users は読まない）
+   ・自動処理（derby-runner）が作るまとめ rankings/assets を1件読むだけ（users は読まない）。13:00 に作り、9:00〜16:59 は1時間おきに更新する
    ・総資産 = 手持ちコイン + 銀行預金 + 保有株の評価額 − 借入残高。全ユーザーが対象・同額は同じ順位
-   ・まとめは1日1回しか変わらないので、読み込んだものを次の更新まで使い回す（画面を開くたびに読み直さない） */
+   ・読み込んだものは、9:00〜16:59 は20分、それ以外は次の13:00 の更新まで使い回す（画面を開くたびに読み直さない） */
 async function renderAssetRankingInto(targetEl) {
   const session = appSessionSeq;
   if (!targetEl) return;
@@ -3812,10 +3894,10 @@ async function renderAssetRankingInto(targetEl) {
     const ranking = await loadAssetRanking();
     if (session !== appSessionSeq) return;
     const users = Array.isArray(ranking?.users) ? ranking.users : [];
-    const updatedNote = ranking?.date ? `<div class="ranking-updated">${escapeHTML(formatEconomyDate(ranking.date))} 13:00 更新（毎日13:00に更新）</div>` : "";
+    const updatedNote = ranking?.date ? `<div class="ranking-updated">${escapeHTML(rankingUpdatedText(ranking))}（9:00〜16:00は1時間おきに更新）</div>` : "";
 
     if (users.length === 0) {
-      targetEl.innerHTML = `<div class="empty-state">総資産ランキングは毎日13:00に集計されます（まだ集計前です）</div>`;
+      targetEl.innerHTML = `<div class="empty-state">総資産ランキングはまだ集計されていません（毎日13:00に最初の集計があり、9:00〜16:00は1時間おきに更新されます）</div>`;
       return;
     }
 
@@ -4130,6 +4212,7 @@ function listenMyCoins() {
          やり直しになり、読み書きが増えないように）。「💰 ゆう経済」の表示も、この購読で受け取った内容を使う（新しい読み取りは無い） */
       if (data.bonus500Granted !== true) grantBonusCoinsIfNeeded();
       else grantLoginBonusIfNeeded(data);
+      notifyTheftIfNew(data);
       if (isEconomyViewActive()) renderEconomyView();
       updateAnnouncementUnreadMark();
     },
@@ -4514,9 +4597,18 @@ function showRaceHitAnimation(bet, payout) {
   }, 4500);
 }
 
+/* 払い戻し（コインの加算）は、発走からレース演出が終わって結果が出る頃まで待つ（Worker・derby-runner も同じ時刻まで払わない） */
+const RACE_SETTLE_DELAY_MS = 80000;
+const settleWaitTimers = new Map();
+
 async function settleMyBets(raceId) {
   const session = appSessionSeq;
   if (!currentUser || !username) return;
+  const waitMs = parseRaceIdToDate(raceId).getTime() + RACE_SETTLE_DELAY_MS - derbyNow().getTime();
+  if (waitMs > 0) {
+    if (!settleWaitTimers.has(raceId)) settleWaitTimers.set(raceId, setTimeout(() => { settleWaitTimers.delete(raceId); settleMyBets(raceId); }, waitMs + 1000));
+    return;
+  }
 
   /* 精算（結果の確認・払い戻しの計算・コインの加算）はすべて Worker に任せる（固定オッズも山分け方式も）。
      ブラウザは払い戻し額を自分で決めない・馬券やコインを直接書き換えない。
@@ -5036,6 +5128,9 @@ let derbyReplay = null;
 let recentRacesCache = [];
 let revealedLiveRaceId = null;
 const raceStageOverlayCache = {};
+/* 演出の途中の状態（レースごとに作り直す）：音の合図を出したか・自分の馬の順位・自分の馬への一言 */
+let raceFx = { key: "", cues: new Set(), prevRanks: null, myText: "", myUntil: 0, moveKeys: new Map(), missTimer: null };
+const stageHitBuffer = new Map();   // raceId → 的中した馬券（まとめて1回の演出にする）
 
 function buildShowForRace(raceId, raceData) {
   return buildRaceShow(raceData, { horses: SAFE_RACE_HORSES, raceId });
@@ -5064,12 +5159,12 @@ function isLiveRaceResultRevealed(now = derbyNow()) {
 /* 的中の表示：レース演出が終わるまで待ってから出す（払い戻しの処理そのものは今までどおり） */
 function showRaceHitAnimationWhenRevealed(raceId, bet, payout) {
   if (raceId !== getLiveRaceContext().raceId || isLiveRaceResultRevealed()) {
-    showRaceHitAnimation(bet, payout);
+    queueStageHit(raceId, bet, payout);
     return;
   }
   const show = getLiveShow();
   const waitMs = ((show ? show.revealTime : RACE_DURATION_SECONDS) - getLiveElapsedSeconds()) * 1000;
-  setTimeout(() => showRaceHitAnimation(bet, payout), Math.min(Math.max(0, waitMs), RACE_SHOW_MAX_SECONDS * 1000));
+  setTimeout(() => queueStageHit(raceId, bet, payout), Math.min(Math.max(0, waitMs), RACE_SHOW_MAX_SECONDS * 1000));
 }
 
 function triggerStartFlash() {
@@ -5090,8 +5185,13 @@ function ensureRaceStage() {
   raceTrack.insertAdjacentHTML("beforeend", `
     <div id="raceStageBadge" class="race-stage-badge"></div>
     <div id="raceStageTop3" class="race-stage-top3"></div>
+    <div id="raceStageCallout" class="race-callout hidden" aria-live="polite"></div>
+    <div id="raceMyCallout" class="race-my-callout hidden" aria-live="polite"></div>
+    <div id="raceMyBets" class="race-my-bets hidden"></div>
     <div id="raceSubtitle" class="race-subtitle hidden" aria-live="polite"></div>
+    <div id="raceHitOverlay" class="race-hit-overlay hidden"></div>
     <div id="raceReplayEnd" class="race-replay-end hidden"></div>`);
+  document.getElementById("raceHitOverlay")?.addEventListener("click", () => hideStageHit());
   startRaceStageLoop();
 }
 
@@ -5130,6 +5230,146 @@ function renderStageTop3(show, t) {
   }).join("");
 }
 
+
+/* ----- 的中・外れの演出（レース画面の上に出す。払い戻しの額は Worker が決めたものを見せるだけ） ----- */
+
+function hideStageHit() {
+  const el = document.getElementById("raceHitOverlay");
+  if (!el) return;
+  el.classList.add("hidden");
+  el.innerHTML = "";
+  delete raceStageOverlayCache.raceHitOverlay;
+}
+
+function stageIsVisible() {
+  return Boolean(raceStage && derbyView && derbyView.classList.contains("active") && !document.hidden && !derbyReplay);
+}
+
+function betLineHtml(bet) {
+  return `${escapeHTML(getBetTypeName(bet.type))}　${escapeHTML(formatBetHorsesForTicket(bet))}`;
+}
+
+/* 的中した馬券を1回の演出にまとめる（精算の返事は馬券ごとに来るので、少し待ってから） */
+function queueStageHit(raceId, bet, payout) {
+  if (!stageIsVisible()) { showRaceHitAnimation(bet, payout); return; }   // レース画面を見ていないときは、今までの通知
+  const entry = stageHitBuffer.get(raceId) || { hits: [], timer: null };
+  entry.hits.push({ bet, payout });
+  clearTimeout(entry.timer);
+  entry.timer = setTimeout(() => { stageHitBuffer.delete(raceId); showStageHit(raceId, entry.hits); }, 600);
+  stageHitBuffer.set(raceId, entry);
+  clearTimeout(raceFx.missTimer);   // 的中があるときは、外れの演出は出さない
+}
+
+function confettiHtml(count = 38) {
+  const colors = ["#ff4d6d", "#ffd23f", "#4cc9f0", "#7bd66c", "#b388ff", "#ff9f1c"];
+  return Array.from({ length: count }, (_, i) => {
+    const left = (i * 97) % 100, delay = ((i * 37) % 60) / 100, dur = 1.8 + ((i * 53) % 18) / 10, size = 6 + (i % 4) * 2, rot = (i * 61) % 360;
+    return `<i class="rh-confetti" style="left:${left}%;background:${colors[i % colors.length]};width:${size}px;height:${size * 1.6}px;animation-delay:${delay}s;animation-duration:${dur}s;transform:rotate(${rot}deg)"></i>`;
+  }).join("");
+}
+
+function showStageHit(raceId, hits) {
+  if (!stageIsVisible()) { hits.forEach((h) => showRaceHitAnimation(h.bet, h.payout)); return; }
+  const total = totalPayout(hits);
+  const lines = hits.slice(0, 5).map((h) => `<div class="rh-line"><span>${betLineHtml(h.bet)}</span><b>+${Number(h.payout).toLocaleString("ja-JP")}</b></div>`).join("") + (hits.length > 5 ? `<div class="rh-line"><span>ほか ${hits.length - 5} 件</span><b></b></div>` : "");
+  setStageOverlay("raceHitOverlay", `<div class="rh-flash"></div>${confettiHtml()}<div class="rh-card rh-win"><div class="rh-title">🎯 的中！</div>${lines}<div class="rh-total">合計 <b id="rhCount">0</b> ゆうcoin</div><div class="rh-hint">タップで閉じる</div></div>`);
+  const countEl = document.getElementById("rhCount");
+  const t0 = performance.now(), dur = 1400;
+  const step = () => {
+    const el = document.getElementById("rhCount");
+    if (!el || el !== countEl) return;
+    const k = Math.min(1, (performance.now() - t0) / dur), eased = 1 - Math.pow(1 - k, 3);
+    el.textContent = Math.round(total * eased).toLocaleString("ja-JP");
+    if (k < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+  setTimeout(() => { if (document.getElementById("rhCount") === countEl) hideStageHit(); }, 8000);
+}
+
+/* ぜんぶ外れたとき：あと一歩だったかを見せる */
+function showStageMiss(raceId, resultOrder) {
+  if (!stageIsVisible()) return;
+  const bets = getMyBetsForRace(raceId).filter((b) => !b.rejectedReason);
+  if (!bets.length || stageHitBuffer.has(raceId)) return;
+  const rows = bets.slice(0, 3).map((b) => ({ b, d: describeMiss(b, resultOrder) }));
+  const close = rows.some((r) => r.d.close);
+  setStageOverlay("raceHitOverlay", `<div class="rh-card rh-miss"><div class="rh-title">${close ? "😣 惜しい！" : "😢 残念…"}</div>${rows.map((r) => `<div class="rh-miss-row"><b>${betLineHtml(r.b)}</b><span>${escapeHTML(r.d.text)}</span></div>`).join("")}<div class="rh-hint">タップで閉じる　次のレースで取り返そう！</div></div>`);
+  const marker = document.getElementById("raceHitOverlay")?.firstElementChild;
+  setTimeout(() => { if (document.getElementById("raceHitOverlay")?.firstElementChild === marker) hideStageHit(); }, 6500);
+}
+
+/* ----- 自分の馬券に合わせた表示（ライブとリプレイで同じ） ----- */
+
+function raceFxReset(key) {
+  if (raceFx.key === key) return;
+  clearTimeout(raceFx.missTimer);
+  raceFx = { key, cues: new Set(), prevRanks: null, myText: "", myUntil: 0, moveKeys: new Map(), missTimer: null };
+}
+
+function updateRaceExtras({ show, t, raceId, key, isReplay }) {
+  raceFxReset(key);
+  const st = show.standingsAt(t);
+  const order = st.map((s) => s.number);
+  const bets = getMyBetsForRace(raceId).filter((b) => !b.rejectedReason);
+  const myHorses = getMyBetHorseNumbersForRace(raceId);
+  const done = t >= show.revealTime;
+
+  /* 画面の真ん中の大きな一言（スタート・ラスト200m・写真判定・1着） */
+  const co = show.calloutAt(t);
+  setStageOverlay("raceStageCallout", co ? `<span class="rc rc-${co.kind}">${escapeHTML(co.text)}</span>` : "", Boolean(co));
+
+  /* 自分の馬券：いまの様子（レースが終わったら、当たり・外れ） */
+  if (bets.length && t > 0 && t < show.revealTime + 5) {
+    const chips = bets.slice(0, 4).map((b) => {
+      const tr = betTrack(b, done ? show.resultOrder : order);
+      const state = done ? (tr.state === "good" ? "good" : "off") : tr.state;
+      const text = done ? (tr.state === "good" ? "🎯 的中！" : "ざんねん") : tr.text;
+      return `<span class="rb rb-${state}"><b>${escapeHTML(getBetTypeName(b.type))} ${escapeHTML(b.horses.join(b.type === "trifecta" ? "→" : "-"))}</b>${escapeHTML(text)}</span>`;
+    }).join("") + (bets.length > 4 ? `<span class="rb rb-off">ほか${bets.length - 4}件</span>` : "");
+    setStageOverlay("raceMyBets", chips);
+  } else setStageOverlay("raceMyBets", "", false);
+
+  /* 自分の馬の動き：先頭に立った・3位以内に上がった・ゴールした、を一言で */
+  const nowMs = performance.now();
+  const ranks = {};
+  order.forEach((n, i) => { ranks[n] = i + 1; });
+  if (myHorses.length && t > 2 && t < show.endTime + 1) {
+    const prev = raceFx.prevRanks;
+    if (prev) {
+      myMoves(prev, ranks, myHorses).forEach((m) => {
+        if (nowMs - (raceFx.moveKeys.get(m.key) || -1e9) < 7000) return;   // 同じ一言は、7秒あけて
+        raceFx.moveKeys.set(m.key, nowMs);
+        raceFx.myText = m.text; raceFx.myUntil = nowMs + 2800;
+      });
+    }
+    raceFx.prevRanks = ranks;
+    myHorses.forEach((n) => {
+      const fin = show.finishTimes[n];
+      if (t >= fin && t - fin < 2.5 && !raceFx.cues.has(`fin-${n}`)) {
+        raceFx.cues.add(`fin-${n}`);
+        raceFx.myText = `🏁 あなたの${n}番、${show.resultOrder.indexOf(n) + 1}着でゴール！`; raceFx.myUntil = nowMs + 3200;
+      }
+    });
+  }
+  setStageOverlay("raceMyCallout", escapeHTML(raceFx.myText), nowMs < raceFx.myUntil);
+
+  /* ライブのレースが終わったら：的中は精算の返事が来たときに出す。ぜんぶ外れなら、少し待って「あと一歩」を出す */
+  if (!isReplay && done && !raceFx.cues.has("miss-check")) {
+    raceFx.cues.add("miss-check");
+    raceFx.missTimer = setTimeout(() => {
+      const won = bets.some((b) => evaluateBetWin(b, show.resultOrder));
+      if (!won) showStageMiss(raceId, show.resultOrder);
+    }, 3500);
+  }
+}
+
+/* 画面が出ていないとき・発走前：演出の表示を止める */
+function clearRaceExtras() {
+  setStageOverlay("raceStageCallout", "", false);
+  setStageOverlay("raceMyBets", "", false);
+  setStageOverlay("raceMyCallout", "", false);
+}
+
 /* 毎フレーム：今の場面を描き、字幕・表示を更新する（ライブとリプレイで同じ仕組み） */
 function drawRaceStageFrame() {
   if (!raceStage || !derbyView || !derbyView.classList.contains("active") || document.hidden) return;
@@ -5143,6 +5383,8 @@ function drawRaceStageFrame() {
     setStageOverlay("raceStageTop3", renderStageTop3(show, t), t > 0 && t < show.revealTime);
     const subtitle = t < 0 ? `まもなくスタート… ${Math.ceil(-t)}` : show.commentaryAt(t);
     setStageOverlay("raceSubtitle", escapeHTML(subtitle), !derbyReplay.ended);
+    if (t >= 0 && !derbyReplay.ended) updateRaceExtras({ show, t, raceId: derbyReplay.raceId, key: `replay:${derbyReplay.raceId}:${derbyReplay.startedAt}`, isReplay: true });
+    else clearRaceExtras();
     if (!derbyReplay.ended && t >= show.revealTime + 1) finishDerbyReplay();
     return;
   }
@@ -5162,18 +5404,22 @@ function drawRaceStageFrame() {
     setStageOverlay("raceStageBadge", "🚦 まもなく発走");
     setStageOverlay("raceStageTop3", "", false);
     setStageOverlay("raceSubtitle", `まもなく発走です（あと${Math.max(0, Math.ceil(secondsToNext))}秒）`);
+    clearRaceExtras();
+    raceFxReset(`pre:${next.raceId}`);
   } else if (!show) {
     /* 発走したが、結果（展開）がまだ届いていない数秒間 */
     raceStage.render({ show: null, t: 0, myHorses, snapCamera: raceStageSnapCamera });
     setStageOverlay("raceStageBadge", "🔴 LIVE");
     setStageOverlay("raceStageTop3", "", false);
     setStageOverlay("raceSubtitle", "ゲートオープン！");
+    clearRaceExtras();
   } else if (elapsed < show.revealTime + 4) {
     /* 最後の馬のゴール →「レース終了」の字幕を少し見せてから、次のレースの案内に切り替える */
     raceStage.render({ show, t: elapsed, myHorses, snapCamera: raceStageSnapCamera });
     setStageOverlay("raceStageBadge", elapsed < show.revealTime ? "🔴 LIVE" : `🏁 ${escapeHTML(formatRaceLabel(liveContext.raceId))} レース終了`);
     setStageOverlay("raceStageTop3", renderStageTop3(show, elapsed), elapsed > 0 && elapsed < show.revealTime);
     setStageOverlay("raceSubtitle", escapeHTML(show.commentaryAt(elapsed)));
+    updateRaceExtras({ show, t: elapsed, raceId: liveContext.raceId, key: `live:${liveContext.raceId}`, isReplay: false });
   } else {
     /* レースが終わったあと：ゴール後の全体の様子で止めておく */
     raceStage.render({ show, t: show.revealTime + 2, myHorses, snapCamera: raceStageSnapCamera });
@@ -5181,6 +5427,7 @@ function drawRaceStageFrame() {
     setStageOverlay("raceStageTop3", "", false);
     const dayLabel = next.dayId === formatRaceId(now) ? "本日" : "明日";
     setStageOverlay("raceSubtitle", `次のレースは${dayLabel} ${formatJstHourMinute(next.raceTime)} 発走`);
+    clearRaceExtras();
   }
   raceStageSnapCamera = false;
 }
@@ -5936,6 +6183,10 @@ function umBadges(entry) {
 
 async function openUserManageView() {
   if (!isAdminUser()) { switchView("chat"); return; }
+  transferOpenAdmin();
+  kakuWinnersOpen();
+  keshiEnrollOpen();
+  economyAdminOpen();
   if (!userManageData && !userManageLoading) await loadUserManageList();
   else renderUserManageList();
 }
@@ -5980,7 +6231,7 @@ function renderUserManageList() {
         <span class="um-item-main">
           <strong>${escapeHTML(u.name)}</strong>
           <span class="um-badges">${umBadges(u)}</span>
-          <small>作成 ${escapeHTML(formatUmDate(umCreated(u)))} ・ 最終ログイン ${escapeHTML(formatUmDate(umLastLogin(u)))}${u.coins === null ? "" : ` ・ 🪙 ${u.coins.toLocaleString()}`}</small>
+          <small>作成 ${escapeHTML(formatUmDate(umCreated(u)))} ・ 最終ログイン ${escapeHTML(formatUmDate(umLastLogin(u)))}${u.coins === null ? "" : ` ・ 🪙 ${u.coins.toLocaleString()}`}${u.slotSpins ? ` ・ 🎰 ${u.slotSpins.toLocaleString()}回転・${(u.slotWagered || 0).toLocaleString()}コイン使用` : ""}</small>
         </span>
         <span class="um-chevron" aria-hidden="true">›</span>
       </button>`).join("");
@@ -6085,6 +6336,15 @@ function renderUserManageDetail(info) {
       <p id="umCoinError" class="admin-form-error"></p>
     </section>` : "";
 
+  /* 宝くじの購入の取り消し・全額返金（本人から頼まれたとき。いま販売中の回の分だけ） */
+  const lotteryHtml = hasUserDoc && info.user && !deleting ? `
+    <section class="um-coins" aria-label="宝くじの取り消し">
+      <div class="um-coins-balance">🎟 宝くじ</div>
+      <div class="um-coins-row"><button type="button" class="secondary" data-um-lottery-refund>購入を取り消して全額返金…</button></div>
+      <p class="um-note">いま販売中の回で、この人が買った宝くじを全部取り消し、全額を返金します（番号は空きに戻ります。抽選が済んだ回は取り消せません）。</p>
+      <p id="umLotteryError" class="admin-form-error"></p>
+    </section>` : "";
+
   /* 総資産の増減（内訳は開いたときに Worker から読む） */
   const assetHtml = hasUserDoc && info.user && !deleting ? `
     <section class="um-coins um-assets" aria-label="総資産の増減" data-um-assets-uid="${escapeHTML(info.uid)}">
@@ -6103,6 +6363,7 @@ function renderUserManageDetail(info) {
     <h3>👤 ${escapeHTML(info.name || "ログイン情報だけのアカウント")}</h3>
     <dl class="um-detail">${rows.map(([k, v]) => `<dt>${escapeHTML(k)}</dt><dd>${escapeHTML(v)}</dd>`).join("")}</dl>
     ${coinHtml}
+    ${lotteryHtml}
     ${assetHtml}
     ${info.isAdmin ? `<p class="um-note">管理者のアカウントは停止・削除できません。</p>` : `<p class="um-note">サブアカウントかどうか確信がないときは、まず「停止」を使ってください（あとで解除できます）。完全削除は取り消せません。</p>`}
     <div class="um-actions">${buttons.join("")}</div>
@@ -6114,6 +6375,7 @@ function renderUserManageDetail(info) {
   modalEl.querySelector('[data-um-action="delete"]')?.addEventListener("click", () => renderUserManageDelete(info));
   modalEl.querySelector('[data-um-action="deleteAuthOnly"]')?.addEventListener("click", () => renderUserManageDeleteAuthOnly(info));
   modalEl.querySelectorAll("[data-um-coin]").forEach((button) => button.addEventListener("click", () => runUserManageAdjustCoins(info, button.dataset.umCoin)));
+  modalEl.querySelector("[data-um-lottery-refund]")?.addEventListener("click", () => runUserManageLotteryRefund(info));
   modalEl.querySelectorAll("[data-um-asset]").forEach((button) => button.addEventListener("click", () => previewUserManageAssets(info, button.dataset.umAsset)));
   if (assetHtml) loadUserManageAssets(info);
 }
@@ -6290,6 +6552,30 @@ async function runUserManageAdjustCoins(info, direction) {
     }
     showError(errorEl, describeAdminError(error));
     modalEl.querySelectorAll("[data-um-coin]").forEach((b) => { b.disabled = false; });
+  } finally {
+    userManageBusy = false;
+  }
+}
+
+/* 宝くじの購入の取り消し・全額返金：まず何枚・いくらかを Worker に確かめて、確認してから実行する */
+async function runUserManageLotteryRefund(info) {
+  if (userManageBusy) return;
+  const errorEl = document.getElementById("umLotteryError");
+  showError(errorEl, "");
+  userManageBusy = true;
+  try {
+    const pre = await callAdminApi("lotteryRefund", { uid: info.uid, dryRun: true });
+    if (!pre.tickets) { showError(errorEl, "いま販売中の回で、この人が買った宝くじはありません。"); return; }
+    if (!confirm(`${info.name} さんが買った宝くじ（${pre.roundName}）\n${pre.tickets.toLocaleString()} 枚を取り消して、${pre.refund.toLocaleString()} コインを全額返金します。\n\nよろしいですか？`)) return;
+    const r = await callAdminApi("lotteryRefund", { uid: info.uid });
+    if (Number.isSafeInteger(r.afterCoins)) info.user = { ...info.user, coins: r.afterCoins };
+    showAppToast("👤 ユーザー管理", `${info.name}の宝くじ ${r.tickets} 枚を取り消し、${r.refund.toLocaleString()} コインを返金しました。`);
+    userManageBusy = false;
+    renderUserManageDetail(info);
+    loadUserManageList();
+  } catch (error) {
+    console.error("宝くじの取り消しエラー:", error.code || error.message);
+    showError(errorEl, error.code === "already_drawn" ? "この回はもう抽選が済んでいるため、取り消せません。" : describeAdminError(error));
   } finally {
     userManageBusy = false;
   }
@@ -6516,7 +6802,7 @@ function renderUserManageDeleteAuthOnly(info) {
   });
 }
 
-document.getElementById("userManageRefreshButton")?.addEventListener("click", () => loadUserManageList());
+document.getElementById("userManageRefreshButton")?.addEventListener("click", () => { loadUserManageList(); transferOpenAdmin(); kakuWinnersOpen(); });
 userManageSearchInput?.addEventListener("input", renderUserManageList);
 userManageSortSelect?.addEventListener("change", renderUserManageList);
 userManageView?.addEventListener("click", (event) => {
@@ -7050,6 +7336,8 @@ function getGameTypeName(type) {
   if (type === "daifugo") return "大富豪";
   if (type === "othello") return "オセロ";
   if (type === "shogi") return "将棋";
+  if (type === "yacht") return "ヨット";
+  if (type === "keshi") return "消しバト";
   return "ゲーム";
 }
 
@@ -7143,6 +7431,23 @@ gameTypeButtons.forEach((button) => {
 
 let latestGameRooms = [];
 
+/* ゆうワールド用の Worker（/yuslot）を呼ぶ。ヨットの2人用（振る・記録する・時間切れ）で使う */
+async function callYuslotApi(action, payload = {}) {
+  if (!currentUser || !username) throw Object.assign(new Error("not_logged_in"), { code: "not_logged_in" });
+  const token = await currentUser.getIdToken();
+  const res = await fetch(NOTIFY_ENDPOINT.replace(/\/notify$/, "/yuslot"), { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ action, username, ...payload }) });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || json.ok === false) throw Object.assign(new Error(json.error || `http_${res.status}`), { code: json.error || `http_${res.status}` });
+  return json;
+}
+
+/* ゆうワールドのお店（オセロ・将棋・大富豪・ヨット・消しバト）から、ゲームの画面を開く */
+function openGameFromWorld(type) {
+  document.querySelector(`.game-type[data-game="${type}"]`)?.click();
+  switchView("games");
+}
+document.getElementById("gamesBackToWorld")?.addEventListener("click", () => switchView("yuworld"));
+
 function stopGameRoomsSubscription() {
   if (unsubscribeGameRooms) { unsubscribeGameRooms(); unsubscribeGameRooms = null; }
 }
@@ -7153,8 +7458,20 @@ function stopGameRoomsSubscription() {
    どちらも単一項目の並び替え・条件だけなので、複合インデックスは不要 */
 const GAME_ROOM_LIST_LIMIT = 50;
 
+/* 対戦中（自分が参加していて、プレイ中のルーム）は、ルーム一覧の監視を止める。
+   ・ルームが1手動くたびに、開いているルームの監視のほかに、この一覧の2つの監視にも同じ書類が届いて、読み取りが3回ずつ数えられてしまうため。
+   ・止めているあいだ、一覧は最後に読んだ状態のまま（対戦中は新しいルームを探さない）。ルームを閉じる・プレイ中でなくなる・画面を開き直すと、また最新の一覧を読み直す。 */
+let gameRoomsPausedForMatch = false;
+function pauseGameRoomsForMatch(paused) {
+  if (paused === gameRoomsPausedForMatch) return;
+  gameRoomsPausedForMatch = paused;
+  if (paused) stopGameRoomsSubscription();
+  else if (gamesView?.classList.contains("active")) loadGameRooms();
+}
+
 function loadGameRooms() {
   if (!gameRoomsEl) return;
+  gameRoomsPausedForMatch = false;
   if (unsubscribeGameRooms) { unsubscribeGameRooms(); unsubscribeGameRooms = null; }
   if (!currentUser) return;
 
@@ -7241,13 +7558,22 @@ function renderGameRooms(allRooms) {
   });
 }
 
+/* 自分が作成者の、同じゲームのルーム */
+function isMyOwnRoom(room, type) {
+  if (!room || room.gameType !== type || !currentUser) return false;
+  return room.ownerUid ? room.ownerUid === currentUser.uid : room.owner === username;
+}
+function isInGameRoom(room) {
+  return (Array.isArray(room.memberUids) && room.memberUids.includes(currentUser?.uid)) ||
+    (Array.isArray(room.members) && room.members.includes(username));
+}
 /* 自分が作成者で、まだ自分が参加している同じゲームのルーム（あれば新しく作れない） */
 function isMyOpenRoom(room, type) {
-  if (!room || room.gameType !== type || !currentUser) return false;
-  const mine = room.ownerUid ? room.ownerUid === currentUser.uid : room.owner === username;
-  const stillIn = (Array.isArray(room.memberUids) && room.memberUids.includes(currentUser.uid)) ||
-    (Array.isArray(room.members) && room.members.includes(username));
-  return mine && stillIn;
+  return isMyOwnRoom(room, type) && isInGameRoom(room);
+}
+/* 自分が作成者なのに、自分はもう抜けているルーム（以前の「ルームを閉じる」で、ほかの人が残って消えなかったもの）。新しく作るときに片づける */
+function isMyOrphanRoom(room, type) {
+  return isMyOwnRoom(room, type) && !isInGameRoom(room);
 }
 
 /* ルームの作成は「自分が作成者の同じゲームのルームは1個まで」。
@@ -7259,6 +7585,8 @@ createGameRoomButton?.addEventListener("click", async () => {
   const type = currentGameType || "daifugo";
   if (isGameUnderMaintenance(type)) return alert(GAME_MAINTENANCE_ALERT);
   const gameName = getGameTypeName(type);
+  /* 自分はもう抜けているのに残っている、自分が作ったルームは、先に閉じる（作成者が抜けたルームは、本来は残らない） */
+  await Promise.all(latestGameRooms.filter((room) => isMyOrphanRoom(room, type)).map((room) => deleteDoc(doc(db, "gameRooms", room.id)).catch((error) => console.error("残っていたルームの片づけエラー:", error))));
   const existing = latestGameRooms.find((room) => isMyOpenRoom(room, type));
   if (existing) {
     if (confirm(`作成した${gameName}のルームがすでにあります。\n${gameName}のルームは1人1個までです（そのルームを閉じると新しく作れます）。\n\nそのルームを開きますか？`)) {
@@ -7277,8 +7605,10 @@ createGameRoomButton?.addEventListener("click", async () => {
       const previousRoomId = lockSnap.exists() ? lockSnap.data().roomId : null;
       if (previousRoomId) {
         const previousRoom = await transaction.get(doc(db, "gameRooms", previousRoomId));
-        if (previousRoom.exists() && isMyOpenRoom({ id: previousRoom.id, ...previousRoom.data() }, type)) {
-          throw Object.assign(new Error("ROOM_LIMIT"), { roomId: previousRoomId });
+        if (previousRoom.exists()) {
+          const previous = { id: previousRoom.id, ...previousRoom.data() };
+          if (isMyOpenRoom(previous, type)) throw Object.assign(new Error("ROOM_LIMIT"), { roomId: previousRoomId });
+          if (isMyOrphanRoom(previous, type)) transaction.delete(previousRoom.ref);   // 自分はもう抜けている古いルームは、ここで片づける
         }
       }
       transaction.set(roomRef, {
@@ -7356,7 +7686,7 @@ async function joinGameRoom(room) {
       const updateData = { members, memberUids, updatedAt: serverTimestamp() };
 
       /* オセロ・将棋は2人そろった時点で対戦開始（大富豪は開始ボタンで切り替えるので対象外） */
-      const isBoardGame = data.gameType === "othello" || data.gameType === "shogi";
+      const isBoardGame = data.gameType === "othello" || data.gameType === "shogi" || data.gameType === "yacht" || data.gameType === "keshi";
       if (isBoardGame && members.length >= maxPlayers) updateData.status = "playing";
 
       await updateDoc(roomRef, updateData);
@@ -7396,7 +7726,12 @@ function listenSelectedGame(roomId) {
   unsubscribeCurrentGame = onSnapshot(
     doc(db, "gameRooms", roomId),
     (snapshot) => {
-      if (!snapshot.exists()) { closeGameArea(); return; }
+      if (!snapshot.exists()) {
+        const byMe = leavingGameRoomId === roomId;
+        closeGameArea();
+        if (!byMe) showAppToast("🎮 ルーム", "作成者がルームを閉じました");   // 自分で閉じたときは出さない
+        return;
+      }
       const data = snapshot.data();
       renderCurrentGame({ id: snapshot.id, ...data, gameState: gameStateFromFirestore(data.gameType, data.gameState) });
     },
@@ -7404,8 +7739,13 @@ function listenSelectedGame(roomId) {
   );
 }
 
+/* 「ルームを閉じる」
+   ・作成者：ルームそのものを削除する（ほかの参加者がいても閉じる。残すと、作成者のいないルームが一覧に残り、「1人1個」も崩れる）
+   ・作成者でない人：自分だけが抜ける（残った人はそのまま待てる）。最後の1人だったときは削除する */
+let leavingGameRoomId = null;
 async function leaveGameRoom(roomId) {
   if (!currentUser || !roomId) return;
+  leavingGameRoomId = roomId;
 
   try {
     const roomRef = doc(db, "gameRooms", roomId);
@@ -7413,10 +7753,15 @@ async function leaveGameRoom(roomId) {
     if (!snapshot.exists()) { closeGameArea(); return; }
 
     const data = snapshot.data();
-    const members = (data.members || []).filter((name) => name !== username);
-    const memberUids = (data.memberUids || []).filter((uid) => uid !== currentUser.uid);
+    const names = Array.isArray(data.members) ? data.members : [];
+    const uids = Array.isArray(data.memberUids) ? data.memberUids : [];
+    /* members と memberUids は同じ順で並んでいる。名前を変えた人でも抜けられるよう、まず UID の位置で外す */
+    const at = uids.indexOf(currentUser.uid);
+    const members = at >= 0 && names.length === uids.length ? names.filter((_, i) => i !== at) : names.filter((name) => name !== username);
+    const memberUids = uids.filter((uid) => uid !== currentUser.uid);
+    const iAmOwner = data.ownerUid ? data.ownerUid === currentUser.uid : data.owner === username;
 
-    if (members.length === 0) {
+    if (iAmOwner || members.length === 0 || memberUids.length === 0) {
       await deleteDoc(roomRef);
     } else {
       await updateDoc(roomRef, { members, memberUids, status: "waiting", updatedAt: serverTimestamp() });
@@ -7425,6 +7770,9 @@ async function leaveGameRoom(roomId) {
     closeGameArea();
   } catch (error) {
     console.error("ゲームルーム退出エラー:", error);
+    alert("ルームを閉じられませんでした。通信環境をご確認のうえ、もう一度お試しください。");
+  } finally {
+    leavingGameRoomId = null;
   }
 }
 
@@ -7433,6 +7781,7 @@ function closeGameArea() {
   selectedGameRoomId = null;
   selectedShogiPiece = null;
   selectedDaifugoCards = [];
+  pauseGameRoomsForMatch(false);
 
   if (gameAreaEl) {
     gameAreaEl.innerHTML = `<div class="empty-state">ゲームを選択してください</div>`;
@@ -7453,6 +7802,8 @@ function renderCurrentGame(room) {
     statusEl.textContent = `参加者 ${members.length}/${getMaxGamePlayers(room.gameType)}人`;
   }
 
+  pauseGameRoomsForMatch(room.status === "playing" && Array.isArray(room.memberUids) && room.memberUids.includes(currentUser?.uid));
+
   if (isGameUnderMaintenance(room.gameType)) {
     const inviteEl = document.getElementById("currentGameInvite");
     if (inviteEl) inviteEl.innerHTML = "";
@@ -7466,6 +7817,8 @@ function renderCurrentGame(room) {
   if (room.gameType === "othello") return renderOthelloBoard(boardEl, room);
   if (room.gameType === "shogi") return renderShogiBoard(boardEl, room);
   if (room.gameType === "daifugo") return renderDaifugoGame(boardEl, room);
+  if (room.gameType === "yacht") return renderYachtRoom(boardEl, room, { api: callYuslotApi, uid: currentUser?.uid, esc: escapeHTML });
+  if (room.gameType === "keshi") return renderKeshiRoom(boardEl, room, { api: callYuslotApi, uid: currentUser?.uid, esc: escapeHTML });
 
   boardEl.innerHTML = `<div class="empty-state">ゲームを準備中です</div>`;
 }
@@ -7477,7 +7830,7 @@ function renderCurrentGame(room) {
    ・参加するときは既存の joinGameRoom() を使う
 ========================================================= */
 
-const INVITABLE_GAME_TYPES = ["othello", "shogi"];
+const INVITABLE_GAME_TYPES = ["othello", "shogi", "yacht", "keshi"];
 
 function canInviteToGameRoom(room) {
   if (!room || !INVITABLE_GAME_TYPES.includes(room.gameType)) return false;
@@ -7555,6 +7908,7 @@ async function sendGameInvite(roomId, friendName) {
   const friendUserRef = doc(db, "users", friendName);
 
   try {
+    let createdInviteId = "";
     await runTransaction(db, async (transaction) => {
       const roomSnap = await transaction.get(roomRef);
       if (!roomSnap.exists()) throw new Error("ROOM_NOT_FOUND");
@@ -7591,9 +7945,11 @@ async function sendGameInvite(roomId, friendName) {
         respondedAt: null
       });
       transaction.update(roomRef, { invitedUsers, updatedAt: serverTimestamp() });
+      createdInviteId = inviteRef.id;
     });
 
     showAppToast("招待しました", `${friendName}さんを招待しました`);
+    requestGameInvitePush(createdInviteId);   // 相手のスマホ・iPad に通知を送る（通知を ON にしている人だけ）
   } catch (error) {
     console.error("ゲーム招待エラー:", error);
     const messages = {
@@ -7643,7 +7999,7 @@ function listenGameInvites() {
 }
 
 function renderGameInvites() {
-  const gamesTabButton = document.querySelector('.tabs button[data-view="games"]');
+  const gamesTabButton = document.querySelector('.tabs button[data-view="yuworld"]');
   gamesTabButton?.classList.toggle("has-invite", pendingGameInvites.length > 0);
 
   if (!gameInvitesEl) return;
@@ -7742,7 +8098,7 @@ async function acceptGameInvite(invite) {
       return;
     }
 
-    switchView("games");
+    openGameFromWorld(invite.gameType);
     const joined = await joinGameRoom({ id: invite.roomId, gameType: invite.gameType });
     if (joined) await resolveGameInvite(invite, "accepted");
   } catch (error) {
@@ -9238,6 +9594,7 @@ const ECONOMY_MAX_TRADE_QTY = 100000;
 let marketCache = null;   /* { data, fetchedAt } */
 let rankingCache = null;  /* { data, fetchedAt } */
 let economyBusy = false;
+let guardWhich = "this";   // スリ対策：どの週の分を買うか（this＝今週／next＝来週。来週は金曜から）
 let economyBankAmount = "";
 const stockTradeQty = {};
 
@@ -9263,8 +9620,19 @@ function economyCacheIsFresh(cache) {
   return Date.now() - cache.fetchedAt < ECONOMY_RECHECK_MS;
 }
 
+/* 総資産ランキングは 9:00〜16:59 に1時間おきに更新される。その時間帯は20分たったら読み直す（読み取りは1回ぶん）。それ以外は次の13:00 の更新まで使い回す */
 function rankingCacheIsFresh() {
+  if (!rankingCache) return false;
+  const hour = toJstFields(derbyNow()).getUTCHours();
+  if (hour >= 9 && hour < 17) return Date.now() - rankingCache.fetchedAt < 20 * 60 * 1000;
   return economyCacheIsFresh(rankingCache);
+}
+
+/* ランキングの「最終更新」の表示（1時間おきの更新の時刻。無ければ、13:00 の更新の日付） */
+function rankingUpdatedText(ranking) {
+  const live = toDateValue(ranking?.liveUpdatedAt);
+  if (live) return `${formatJstDateTime(live)} 更新`;
+  return ranking?.date ? `${formatEconomyDate(ranking.date)} 13:00 更新` : "";
 }
 
 function createInitialMarketData() {
@@ -9406,7 +9774,10 @@ const ECONOMY_ERROR_MESSAGES = {
   LOAN_ACTIVE: "借入中は、預け入れ・新しい借入はできません。先に返済してください。",
   TOO_MANY_COINS: `緊急融資は、手持ちのゆうcoinが${BANK_LOAN_MAX_COINS}コイン以下のときだけ利用できます。`,
   NO_LOAN: "借入はありません。",
-  NOT_LOGGED_IN: "ログインしてください。"
+  NOT_LOGGED_IN: "ログインしてください。",
+  TOO_EARLY: "来週の分は、金曜日から買えます。",
+  NOT_YET: "防犯グッズは、10/26（月）から買えます。",
+  ALREADY_HAVE: "その週は、同じかもっと強い防犯グッズをすでに持っています。"
 };
 
 async function runEconomyAction(action, successMessage) {
@@ -9480,7 +9851,7 @@ function renderEconomyView() {
       <div class="econ-summary-main">
         <span class="econ-label">総資産</span>
         <strong class="econ-total ${assets.total < 0 ? "negative" : ""}">💰 ${formatCoins(assets.total)}</strong>
-        <span class="econ-sub">${myRank ? `総資産ランキング ${myRank.rank}位 / ${ranking.users.length}人（${escapeHTML(formatEconomyDate(ranking.date))} 13:00 時点）` : "総資産ランキングは毎日13:00に更新されます"}</span>
+        <span class="econ-sub">${myRank ? `総資産ランキング ${myRank.rank}位 / ${ranking.users.length}人（${escapeHTML(rankingUpdatedText(ranking).replace(/ 更新$/, ""))} 時点）` : "総資産ランキングは9:00〜16:00に1時間おきに更新されます"}</span>
       </div>
       <dl class="econ-breakdown">
         <div><dt>手持ち</dt><dd>🪙 ${formatCoins(assets.coins)}</dd></div>
@@ -9535,6 +9906,8 @@ function renderEconomyView() {
         <span class="econ-sub">利息 1日1%（上限${BANK_INTEREST_MAX}コイン）・毎日13:00${bank.deposit > 0 ? `／次回 +${formatCoins(expectedInterest)}コイン（見込み）` : ""}</span>
         ${bank.deposit > bank.interestBase ? `<span class="econ-sub">新しく預けた分は、次の13:00の処理のあとから利息の対象になります。</span>` : ""}
         ${bank.lastInterest > 0 && bank.interestDate ? `<span class="econ-sub">${escapeHTML(formatEconomyDate(bank.interestDate))} の利息 +${formatCoins(bank.lastInterest)}コイン</span>` : ""}
+        <span class="econ-sub">🏛 ゆう税：総資産が ${formatCoins(5000)} コインを超えた部分に、毎日13:00にかかります（5,000〜1万＝2%・1万〜1.5万＝4%・1.5万〜2万＝6%・2万〜＝8%）。5,000以下の人はかかりません。</span>
+        ${bank.lastTax > 0 && bank.taxDate ? `<span class="econ-sub">${escapeHTML(formatEconomyDate(bank.taxDate))} のゆう税 −${formatCoins(bank.lastTax)}コイン</span>` : ""}
       </div>
       <label class="econ-field">
         <span>金額</span>
@@ -9614,6 +9987,9 @@ function renderEconomyView() {
       ${holdingsHtml}
     </section>`;
 
+  /* 🥷 スリ対策（毎週買い直しの防犯グッズ） */
+  const guardHtml = renderGuardCard(data, assets, now);
+
   /* 入力中の値・フォーカス・スクロール位置を、描き直しても保つ
      （中身を丸ごと入れ替えるので、Safari などでは新しい入力欄への focus やスクロール領域の作り直しで位置が動くことがある） */
   const active = document.activeElement;
@@ -9621,13 +9997,101 @@ function renderEconomyView() {
     ? (active.id || (active.closest(".stock-card")?.dataset.code || "") + (active.matches("[data-qty-input]") ? ":qty" : ""))
     : null;
   const scrollTop = economyView?.scrollTop ?? 0;
-  economyContent.innerHTML = `${summaryHtml}<div class="econ-columns">${bankHtml}${stocksHtml}</div>`;
+  economyContent.innerHTML = `${summaryHtml}${guardHtml}<div class="econ-columns">${bankHtml}${stocksHtml}</div>`;
   if (activeKey) {
     const target = activeKey === "econBankAmount" ? document.getElementById("econBankAmount")
       : activeKey.endsWith(":qty") ? economyContent.querySelector(`.stock-card[data-code="${activeKey.split(":")[0]}"] [data-qty-input]`) : null;
     if (target) { target.focus({ preventScroll: true }); const v = target.value; target.value = ""; target.value = v; }
   }
   if (economyView && economyView.scrollTop !== scrollTop) economyView.scrollTop = scrollTop;
+}
+
+
+/* ----- 🥷 スリ対策 ----- */
+
+const THEFT_KIND_LABEL = { pickpocket: { emoji: "🥷", name: "スリ" }, bank: { emoji: "🏦", name: "銀行強盗" }, stock: { emoji: "📈", name: "株券泥棒" } };
+const mdLabel = (dateText) => { const [, m, d] = String(dateText || "").split("-"); return m ? `${Number(m)}/${Number(d)}` : ""; };
+const addDaysText = (dateText, n) => new Date(Date.parse(`${dateText}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
+
+function theftSummaryText(last) {
+  if (!last) return "";
+  if (last.repelled) return `🛡 ${mdLabel(last.date)} 泥棒を追い払いました`;
+  const k = THEFT_KIND_LABEL[last.kind] || THEFT_KIND_LABEL.pickpocket;
+  const parts = [["手持ち", last.fromCoins], ["預金", last.fromDeposit], ["株", last.fromStock]].filter(([, v]) => Number(v) > 0).map(([n, v]) => `${n} −${formatCoins(v)}`);
+  return `${k.emoji} ${mdLabel(last.date)} ${k.name}に ${formatCoins(last.lost)}コイン盗まれました（${parts.join("・")}）`;
+}
+
+function renderGuardCard(data, assets, now) {
+  const today = getTodayRaceId();
+  const thisWeek = weekStartOf(today), nextWeek = nextWeekStartOf(today);
+  const dow = new Date(now.getTime() + 9 * 3600000).getUTCDay();
+  const canNext = dow === 5 || dow === 6 || dow === 0;
+  if (guardWhich === "next" && !canNext) guardWhich = "this";
+  const week = guardWhich === "next" ? nextWeek : thisWeek;
+  const guards = data.guards && typeof data.guards === "object" ? data.guards : {};
+  const owned = (w) => Math.max(0, Math.floor(Number(guards[w]?.lv) || 0));
+  const haveThis = owned(thisWeek), haveNext = owned(nextWeek), have = guardWhich === "next" ? haveNext : haveThis;
+  const paid = Math.max(0, Math.floor(Number(guards[week]?.paid) || 0));
+  const beforeSale = now.getTime() < THEFT_GUARD_SALE_START_MS;   // 売り出し前（10/26 から）
+  const disabled = economyBusy ? "disabled" : "";
+  const label = (lv) => (lv > 0 ? `${THEFT_GUARDS[lv].emoji} ${THEFT_GUARDS[lv].name}` : "なし");
+  const stars = (lv) => "★".repeat(lv) + "☆".repeat(5 - lv);
+  const rows = THEFT_GUARDS.slice(1).map((g) => {
+    const price = guardPriceOf(g.lv, assets.total), pay = Math.max(0, price - paid);
+    const state = have >= g.lv ? `<span class="guard-own">${have === g.lv ? "✅ 持っている" : "✅ 含まれる"}</span>`
+      : `<button type="button" class="econ-button ${assets.coins >= pay && !beforeSale ? "primary" : ""}" data-guard-buy="${g.lv}" ${disabled} ${assets.coins >= pay && !beforeSale ? "" : "disabled"}>🪙 ${formatCoins(pay)}${paid > 0 && have > 0 ? "（差額）" : ""} で買う</button>`;
+    return `<div class="guard-row"><div class="guard-name"><b>${g.emoji} ${escapeHTML(g.name)}</b><small>防御力 ${stars(g.lv)}</small></div>${state}</div>`;
+  }).join("");
+  const last = data.theft?.last;
+  const pushOn = data.theftPush === true;
+  return `
+    <section class="econ-card econ-guard" aria-label="スリ対策">
+      <h3>🥷 スリ対策 <small>（毎週買い直し）</small></h3>
+      <p class="econ-note">総資産が ${formatCoins(THEFT_MIN_TOTAL)} コイン以上の人のところに、平日（月〜金）はほぼ毎日、スリ・銀行強盗・株券泥棒が来ます（来る時間はランダム。土日は来ません）。盗まれるのは、手持ち → 預金 → 株の順で、盗まれたものは戻りません。防犯グッズを買うと、泥棒を追い払いやすくなり、盗まれる額も減ります。</p>
+      ${assets.total >= THEFT_MIN_TOTAL ? `<p class="econ-note"><b>あなたの総資産は対象です。</b></p>` : `<p class="econ-note">いまの総資産は ${formatCoins(assets.total)} コインなので、まだ対象ではありません。</p>`}
+      ${beforeSale ? `<p class="econ-note guard-soon"><b>🛒 防犯グッズは、${mdLabel(new Date(THEFT_GUARD_SALE_START_MS + 9 * 3600000).toISOString().slice(0, 10))}（月）から買えます。</b></p>` : ""}
+      <div class="guard-status">
+        <div>今週（${mdLabel(thisWeek)}〜${mdLabel(addDaysText(thisWeek, 6))}）：<b>${label(haveThis)}</b></div>
+        <div>来週（${mdLabel(nextWeek)}〜）：<b>${label(haveNext)}</b>${canNext ? "" : "<small>（金曜から買えます）</small>"}</div>
+      </div>
+      <div class="guard-tabs" role="group" aria-label="買う週">
+        <button type="button" class="guard-tab ${guardWhich === "this" ? "on" : ""}" data-guard-week="this">今週の分</button>
+        <button type="button" class="guard-tab ${guardWhich === "next" ? "on" : ""}" data-guard-week="next" ${canNext ? "" : "disabled"}>来週の分</button>
+      </div>
+      <div class="guard-list">${rows}</div>
+      <p class="econ-note">値段は、いまの総資産に応じて決まります（買った週の日曜まで有効）。同じ週に強いものへ買い足すときは、差額だけです。</p>
+      ${last ? `<div class="guard-last">${escapeHTML(theftSummaryText(last))}</div>` : ""}
+      <button type="button" class="econ-button ${pushOn ? "primary" : ""}" data-theft-push="${pushOn ? "off" : "on"}" ${disabled}>${pushOn ? "🔔 スリのプッシュ通知：入（押すと切）" : "🔕 スリのプッシュ通知：切（押すと入）"}</button>
+      <p class="econ-note">プッシュ通知は、アプリの通知を許可している端末に届きます。画面での知らせは、通知が切でも出ます。</p>
+    </section>`;
+}
+
+/* 新しい被害・撃退があったら、ログインしたとき（開いたとき）に大きく知らせる（端末ごとに、見た日付を覚える） */
+let theftModalShown = false;
+function notifyTheftIfNew(data) {
+  const last = data?.theft?.last;
+  if (!last?.date || !username) return;
+  const key = `theftSeen:${username}`;
+  let seen = "";
+  try { seen = localStorage.getItem(key) || ""; } catch { /* 覚えられなくても動く */ }
+  if (seen === last.date) return;
+  try { localStorage.setItem(key, last.date); } catch { /* 同上 */ }
+  const age = (Date.parse(`${getTodayRaceId()}T00:00:00Z`) - Date.parse(`${last.date}T00:00:00Z`)) / 86400000;
+  if (age > 2 || theftModalShown) return;
+  theftModalShown = true;
+  const repelled = last.repelled === true;
+  const k = THEFT_KIND_LABEL[last.kind] || THEFT_KIND_LABEL.pickpocket;
+  const overlay = document.createElement("div");
+  overlay.className = "theft-modal";
+  overlay.innerHTML = `<div class="theft-card ${repelled ? "safe" : "hit"}">
+      <div class="theft-emoji">${repelled ? "🛡" : k.emoji}</div>
+      <div class="theft-title">${repelled ? "泥棒を追い払った！" : `${escapeHTML(k.name)}に遭った…`}</div>
+      <div class="theft-body">${repelled ? "防犯グッズのおかげで、被害はありませんでした。" : escapeHTML(theftSummaryText(last).replace(/^.*?に /, ""))}</div>
+      <button type="button" class="econ-button primary">OK</button>
+    </div>`;
+  overlay.addEventListener("click", () => { overlay.remove(); theftModalShown = false; });
+  document.body.appendChild(overlay);
+  if (isEconomyViewActive()) renderEconomyView();
 }
 
 /* 株を売買するときの値（カードの表示・ボタンの有効／無効に使う） */
@@ -9687,6 +10151,23 @@ economyContent?.addEventListener("click", (event) => {
       : key === "deposit" ? normalizeBankData(data.bank).deposit : Number(key);
     economyBankAmount = value > 0 ? String(value) : "";
     renderEconomyView();
+    return;
+  }
+
+  if (button.dataset.guardWeek) {
+    guardWhich = button.dataset.guardWeek === "next" ? "next" : "this";
+    renderEconomyView();
+    return;
+  }
+  if (button.dataset.guardBuy) {
+    const lv = Number(button.dataset.guardBuy), g = THEFT_GUARDS[lv], which = guardWhich;
+    if (!g) return;
+    runEconomyAction(() => callEconomyApi("guardBuy", { lv, which }), (r) => `${g.emoji} ${g.name}を買いました（${formatCoins(r.price)}コイン・${which === "next" ? "来週" : "今週"}の分）`);
+    return;
+  }
+  if (button.dataset.theftPush) {
+    const on = button.dataset.theftPush === "on";
+    runEconomyAction(() => callEconomyApi("theftPush", { on }), on ? "スリのプッシュ通知を入にしました" : "スリのプッシュ通知を切にしました");
     return;
   }
 

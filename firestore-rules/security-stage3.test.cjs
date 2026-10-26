@@ -5,7 +5,7 @@
 const { initializeTestEnvironment, assertSucceeds, assertFails } = require("@firebase/rules-unit-testing");
 const fs = require("fs");
 const path = require("path");
-const { doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, collection, query, where, serverTimestamp } = require("firebase/firestore");
+const { doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, collection, query, where, serverTimestamp, runTransaction } = require("firebase/firestore");
 
 let pass = 0, fail = 0; const logs = [];
 async function ok(n, p) { try { await assertSucceeds(p); pass++; logs.push("PASS 許可 " + n); } catch (e) { fail++; logs.push("FAIL(許可されるべき) " + n + ": " + String(e.message).split("\n")[0]); } }
@@ -41,6 +41,24 @@ async function ng(n, p) { try { await assertFails(p); pass++; logs.push("PASS �
     // 🎰 ゆうワールド：公開設定（worldConfig/yuslot）と着席（yuslotSeats/{台ID}）。どちらも Worker（サービスアカウント）だけが書く
     await setDoc(doc(d, "worldConfig/yuslot"), { yuslotPublished: false });
     await setDoc(doc(d, "yuslotSeats/yubasic"), { uid: "uidA", name: "alice", nonce: "n1", delta: 0, flushedTotal: 0 });
+    // 🎟 ゆう宝くじ：購入枚数（lotteryEntries）と抽選結果（lotteryRounds）は Worker（サービスアカウント）だけが書く
+    await setDoc(doc(d, "lotteryEntries/2026-10-23_uidA"), { uid: "uidA", name: "alice", round: "2026-10-23", count: 3 });
+    await setDoc(doc(d, "lotteryRounds/2026-10-23"), { round: "2026-10-23", tickets: 3, sales: 30, status: "open" });
+    // 🎊 ゆう番くじ：売れた番号・景品の残り・券・整理券は Worker（サービスアカウント）だけが書く
+    await setDoc(doc(d, "bankujiRounds/r1"), { round: "r1", sold: 3, soldBits: "1", left: { A: 1 }, status: "selling" });
+    await setDoc(doc(d, "bankujiEntries/r1_uidA"), { uid: "uidA", name: "alice", round: "r1", tickets: [1], prizes: [] });
+    await setDoc(doc(d, "bankujiPasses/r1_2026-10-27"), { round: "r1", day: "2026-10-27", winners: [] });
+    await setDoc(doc(d, "bankujiApply/r1_2026-10-27_uidA"), { round: "r1", day: "2026-10-27", uid: "uidA" });
+    await setDoc(doc(d, "martIndex/open"), { json: "{}" });
+    await setDoc(doc(d, "economyStats/history"), { points: [{ date: "2026-10-27", total: 100 }] });
+    // 🌈 ゆうスロ確変台：枠・申込（yuslotKaku）と通知の好み（yuslotPrefs）は Worker（サービスアカウント）だけが書く
+    await setDoc(doc(d, "yuslotKaku/2026-10-21"), { day: "2026-10-21", machine: "yubasic", slots: [], app1: [], app2: [] });
+    await setDoc(doc(d, "yuslotPrefs/uidA"), { uid: "uidA", kakuNotify: { result1: true } });
+    // 💸 コインの送金：申請と状態（coinTransfers）は Worker（サービスアカウント）だけが書く
+    await setDoc(doc(d, "yuslotRank/current"), { weekStart: 1, base: { uidA: 100 }, ranks: { uidA: 1 }, lastWeek: { uidA: 600 } });
+    await setDoc(doc(d, "yuslotBattle/uidA"), { day: "2026-10-21", st: 1, as: 1, a: 1, d: true, ms: 9000, g: 0, n: "alice" });
+    await setDoc(doc(d, "yuslotBattle/_board"), { rows: [{ uid: "uidA", name: "alice", ms: 9000, day: "2026-10-21", pms: 0, pday: "" }] });
+    await setDoc(doc(d, "coinTransfers/t1"), { senderUid: "uidA", senderName: "alice", receiverUid: "uidB", receiverName: "bob", amount: 100, status: "pending", createdAtMs: 1 });
   });
 
   logs.push("--- ① ゲームルーム：読み取りはロビー公開、作成は作成者が自分");
@@ -56,6 +74,10 @@ async function ng(n, p) { try { await assertFails(p); pass++; logs.push("PASS �
   await ng("carol が room1 から alice を追い出す（参加者でも参加中でもない）", updateDoc(doc(carol, "gameRooms/roomDel"), { members: ["carol"], memberUids: ["uidC"], updatedAt: serverTimestamp() }));
   await ok("参加者 bob が roomPlay の盤面（gameState）を更新（対局）", updateDoc(doc(bob, "gameRooms/roomPlay"), { gameState: { currentPlayer: "white" }, updatedAt: serverTimestamp() }));
   await ng("非参加者 carol が roomPlay の盤面を更新", updateDoc(doc(carol, "gameRooms/roomPlay"), { gameState: { currentPlayer: "white" } }));
+  await ng("参加者 bob が roomPlay にヨットの進み（yacht）を書き込む", updateDoc(doc(bob, "gameRooms/roomPlay"), { yacht: { c0: [50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50] }, updatedAt: serverTimestamp() }));
+  await ng("参加者 bob が roomPlay に消しバトの進み（keshi）を書き込む", updateDoc(doc(bob, "gameRooms/roomPlay"), { keshi: { c0: [50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50] }, updatedAt: serverTimestamp() }));
+  await ng("alice が最初からヨットの進み（yacht）つきで部屋を作る", setDoc(doc(alice, "gameRooms/evilY"), { gameType: "yacht", owner: "alice", ownerUid: "uidA", members: ["alice"], memberUids: ["uidA"], status: "waiting", yacht: { done: true }, createdAt: serverTimestamp() }));
+  await ng("alice が最初から消しバトの進み（keshi）つきで部屋を作る", setDoc(doc(alice, "gameRooms/evilK"), { gameType: "keshi", owner: "alice", ownerUid: "uidA", members: ["alice"], memberUids: ["uidA"], status: "waiting", keshi: { done: true }, createdAt: serverTimestamp() }));
   await ok("招待された carol が invitedUsers から自分だけを外す（辞退）", updateDoc(doc(carol, "gameRooms/roomInvite"), { invitedUsers: [], updatedAt: serverTimestamp() }));
   await ng("非メンバー carol が roomInvite の状態を勝手に変える（参加せず）", updateDoc(doc(carol, "gameRooms/roomInvite"), { status: "playing" }));
   await ng("参加するふりで carol が他の参加者を追い出す（memberUids から他人を消す）", updateDoc(doc(carol, "gameRooms/room1"), { members: ["carol"], memberUids: ["uidC"] }));
@@ -84,6 +106,13 @@ async function ng(n, p) { try { await assertFails(p); pass++; logs.push("PASS �
   await ng("招待を最初から accepted で作る", setDoc(doc(alice, "gameInvites/room1_uidB2"), { roomId: "room1", fromUid: "uidA", toUid: "uidB", status: "accepted" }));
   await ok("送られた carol が招待を辞退（status 更新）", updateDoc(doc(carol, "gameInvites/room1_uidC"), { status: "declined", respondedAt: serverTimestamp() }));
   await ng("当事者でない bob が carol あての招待を更新", updateDoc(doc(bob, "gameInvites/roomInvite_uidC"), { status: "declined" }));
+  await ok("まだ無い招待を調べる読み取り（招待を作る前の確認）", getDoc(doc(alice, "gameInvites/nothingYet_uidB")));
+  await ok("alice が、招待を作るトランザクション（まだ無い招待を確かめて、作って、ルームの招待中を更新）", runTransaction(alice, async (tx) => {
+    const ref = doc(alice, "gameInvites/roomPlay_uidB");
+    await tx.get(ref);
+    tx.set(ref, { roomId: "roomPlay", gameType: "keshi", from: "alice", fromUid: "uidA", to: "bob", toUid: "uidB", status: "pending", createdAt: serverTimestamp(), respondedAt: null });
+    tx.update(doc(alice, "gameRooms/roomPlay"), { invitedUsers: ["bob"], updatedAt: serverTimestamp() });
+  }));
   await ok("当事者（送り主 alice）が招待を削除", deleteDoc(doc(alice, "gameInvites/roomInvite_uidC")));
   await ng("当事者でない bob が招待を削除", deleteDoc(doc(bob, "gameInvites/room1_uidC")));
 
@@ -112,6 +141,71 @@ async function ng(n, p) { try { await assertFails(p); pass++; logs.push("PASS �
   await ng("一般ユーザーが他人の着席を書き換えて不正にコインを増やす", updateDoc(doc(bob, "yuslotSeats/yubasic"), { delta: 1000000 }));
   await ng("一般ユーザーが他人の着席を解放（削除）する", deleteDoc(doc(bob, "yuslotSeats/yubasic")));
   await ng("最上位管理者でもブラウザから直接は着席を書き換えられない", updateDoc(doc(admin, "yuslotSeats/yubasic"), { delta: 1000000 }));
+
+  logs.push("--- ⑧ ゆう宝くじ：購入枚数・抽選結果はサーバー（Worker）だけ。ブラウザからは読み書きできない");
+  await ng("本人でも自分の購入枚数（lotteryEntries）を直接読めない（Worker 経由だけ）", getDoc(doc(alice, "lotteryEntries/2026-10-23_uidA")));
+  await ng("他人の購入枚数を覗く", getDoc(doc(bob, "lotteryEntries/2026-10-23_uidA")));
+  await ng("最上位管理者でも購入枚数を直接読めない", getDoc(doc(admin, "lotteryEntries/2026-10-23_uidA")));
+  await ng("自分の購入枚数を勝手に増やす（当選確率の水増し）", updateDoc(doc(alice, "lotteryEntries/2026-10-23_uidA"), { count: 100000 }));
+  await ng("タダで宝くじを買う（購入枚数を作る）", setDoc(doc(bob, "lotteryEntries/2026-10-23_uidB"), { uid: "uidB", name: "bob", round: "2026-10-23", count: 200 }));
+  await ng("購入枚数を削除する", deleteDoc(doc(alice, "lotteryEntries/2026-10-23_uidA")));
+  await ng("抽選結果（lotteryRounds）を直接読めない", getDoc(doc(alice, "lotteryRounds/2026-10-23")));
+  await ng("抽選結果を書き換えて自分を当選させる", setDoc(doc(alice, "lotteryRounds/2026-10-23"), { status: "done", winners: [{ uid: "uidA", name: "alice", tier: "1等", amount: 999999 }] }));
+  await ng("最上位管理者でもブラウザから抽選結果を書けない", updateDoc(doc(admin, "lotteryRounds/2026-10-23"), { status: "done" }));
+  await ng("未ログインが購入枚数を作る", setDoc(doc(anon, "lotteryEntries/2026-10-23_uidZ"), { uid: "uidZ", count: 1 }));
+  await ng("ゆう番くじ：景品の残り（bankujiRounds）を直接読めない", getDoc(doc(alice, "bankujiRounds/r1")));
+  await ng("ゆう番くじ：景品の残りを書き換える", updateDoc(doc(alice, "bankujiRounds/r1"), { left: { A: 5 } }));
+  await ng("ゆう番くじ：自分の券（bankujiEntries）を直接読めない", getDoc(doc(alice, "bankujiEntries/r1_uidA")));
+  await ng("ゆう番くじ：他人の券を覗く", getDoc(doc(bob, "bankujiEntries/r1_uidA")));
+  await ng("ゆう番くじ：景品を勝手に増やす", updateDoc(doc(alice, "bankujiEntries/r1_uidA"), { prizes: [{ id: "A" }] }));
+  await ng("ゆう番くじ：タダで券を作る", setDoc(doc(bob, "bankujiEntries/r1_uidB"), { uid: "uidB", name: "bob", round: "r1", tickets: [2], prizes: [{ id: "A" }] }));
+  await ng("ゆう番くじ：整理券の抽選結果（bankujiPasses）を直接読めない", getDoc(doc(alice, "bankujiPasses/r1_2026-10-27")));
+  await ng("ゆう番くじ：自分を整理券の当選にする", updateDoc(doc(alice, "bankujiPasses/r1_2026-10-27"), { winners: ["uidA"] }));
+  await ng("ゆう番くじ：整理券の申込（bankujiApply）を直接作る", setDoc(doc(bob, "bankujiApply/r1_2026-10-27_uidB"), { round: "r1", day: "2026-10-27", uid: "uidB" }));
+  await ng("ゆうマート：出品の一覧（martIndex）を直接読めない", getDoc(doc(alice, "martIndex/open")));
+  await ng("ゆうマート：出品を勝手に書き換える", updateDoc(doc(alice, "martIndex/open"), { json: "{\"L\":[]}" }));
+  await ng("ゆうマート：最上位管理者でもブラウザから書けない", updateDoc(doc(admin, "martIndex/open"), { json: "{}" }));
+  await ng("ゆう番くじ：最上位管理者でもブラウザから書けない", updateDoc(doc(admin, "bankujiRounds/r1"), { status: "done" }));
+  await ng("経済の状態：コインの総量・分布の記録（economyStats）を直接読めない", getDoc(doc(alice, "economyStats/history")));
+  await ng("経済の状態：最上位管理者でもブラウザから読めない（Worker 経由だけ）", getDoc(doc(admin, "economyStats/history")));
+  await ng("経済の状態：記録を書き換える", updateDoc(doc(alice, "economyStats/history"), { points: [] }));
+  await ng("経済の状態：最上位管理者でもブラウザから書けない", setDoc(doc(admin, "economyStats/history"), { points: [] }));
+
+  logs.push("--- ⑨ ゆうスロ確変台：枠・申込・通知の好みはサーバー（Worker）だけ。ブラウザからは読み書きできない");
+  await ng("確変台の枠・申込（yuslotKaku）を直接読めない", getDoc(doc(alice, "yuslotKaku/2026-10-21")));
+  await ng("最上位管理者でも直接読めない", getDoc(doc(admin, "yuslotKaku/2026-10-21")));
+  await ng("自分を当選させる（枠の書き換え）", updateDoc(doc(alice, "yuslotKaku/2026-10-21"), { slots: [{ i: 0, uid: "uidA", name: "alice" }] }));
+  await ng("勝手に申込を作る", setDoc(doc(bob, "yuslotKaku/2026-10-22"), { day: "2026-10-22", machine: "yubasic", slots: [] }));
+  await ng("通知の好み（yuslotPrefs）を直接読めない", getDoc(doc(alice, "yuslotPrefs/uidA")));
+  await ng("他人の通知の好みを書き換える", setDoc(doc(bob, "yuslotPrefs/uidA"), { uid: "uidA", kakuNotify: { result1: false } }));
+
+  logs.push("--- ⑩ コインの送金：申請と状態はサーバー（Worker）だけ。ブラウザからは読み書きできない");
+  await ng("送金の申請（coinTransfers）を直接読めない", getDoc(doc(alice, "coinTransfers/t1")));
+  await ng("最上位管理者でも直接読めない", getDoc(doc(admin, "coinTransfers/t1")));
+  await ng("自分で承認する（状態の書き換え）", updateDoc(doc(alice, "coinTransfers/t1"), { status: "approved" }));
+  await ng("相手（受け取る人）が承認する", updateDoc(doc(bob, "coinTransfers/t1"), { status: "approved" }));
+  await ng("最上位管理者でもブラウザから承認できない（承認は Worker 経由だけ）", updateDoc(doc(admin, "coinTransfers/t1"), { status: "approved" }));
+  await ng("金額を書き換える", updateDoc(doc(alice, "coinTransfers/t1"), { amount: 999999 }));
+  await ng("勝手に申請を作る", setDoc(doc(bob, "coinTransfers/t2"), { senderUid: "uidA", receiverUid: "uidB", amount: 5, status: "pending" }));
+  await ng("申請を消す", deleteDoc(doc(alice, "coinTransfers/t1")));
+
+  logs.push("--- ⑪ ゆうスロの会員ランク：全員のランク・累計はサーバー（Worker）だけ。ブラウザからは読み書きできない");
+  await ng("ランク（yuslotRank）を直接読めない", getDoc(doc(alice, "yuslotRank/current")));
+  await ng("最上位管理者でも直接読めない", getDoc(doc(admin, "yuslotRank/current")));
+  await ng("自分のランクを最高にする", updateDoc(doc(alice, "yuslotRank/current"), { ranks: { uidA: 5 } }));
+  await ng("最上位管理者でもブラウザからランクを書けない", updateDoc(doc(admin, "yuslotRank/current"), { ranks: { uidA: 5 } }));
+  await ng("勝手にランクのドキュメントを作る", setDoc(doc(bob, "yuslotRank/evil"), { weekStart: 1, ranks: { uidB: 5 } }));
+  await ng("ランクのドキュメントを消す", deleteDoc(doc(alice, "yuslotRank/current")));
+
+  logs.push("--- ⑫ 先着ゲーム：一人ひとりの記録とランキングの元データはサーバー（Worker）だけ。ブラウザからは読み書きできない");
+  await ng("自分の記録（yuslotBattle）を直接読めない", getDoc(doc(alice, "yuslotBattle/uidA")));
+  await ng("ランキングの元データを直接読めない", getDoc(doc(alice, "yuslotBattle/_board")));
+  await ng("最上位管理者でも直接読めない", getDoc(doc(admin, "yuslotBattle/_board")));
+  await ng("自分のタイムを書き換える", updateDoc(doc(alice, "yuslotBattle/uidA"), { ms: 1 }));
+  await ng("ランキングに自分を1位で書き込む", updateDoc(doc(alice, "yuslotBattle/_board"), { rows: [{ uid: "uidA", name: "alice", ms: 1, day: "2026-10-21", pms: 0, pday: "" }] }));
+  await ng("最上位管理者でもブラウザから書けない", updateDoc(doc(admin, "yuslotBattle/_board"), { rows: [] }));
+  await ng("勝手に記録を作る", setDoc(doc(bob, "yuslotBattle/uidB"), { day: "2026-10-21", d: true, ms: 1, g: 0 }));
+  await ng("記録を消す", deleteDoc(doc(alice, "yuslotBattle/uidA")));
 
   await env.cleanup();
   console.log(logs.join("\n"));

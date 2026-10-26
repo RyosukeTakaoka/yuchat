@@ -9,7 +9,7 @@
         content="width=device-width, initial-scale=1.0, viewport-fit=cover"
     >
 
-    <title>ゆうChat</title>
+    <title>web</title>
 
     <meta
         name="theme-color"
@@ -28,7 +28,7 @@
 
     <link
         rel="stylesheet"
-        href="./style.css?v=20261010-admin-assets"
+        href="./style.css?v=20261026-yacht9"
     >
 </head>
 
@@ -51,9 +51,13 @@
 
     <div class="login-card">
 
-        <div class="login-logo">
-            💬
-        </div>
+        <img
+            class="login-logo-img"
+            src="./icons/icon-192.png"
+            alt="ゆうChat"
+            width="76"
+            height="76"
+        >
 
         <h1>
             ゆうChat
@@ -99,9 +103,13 @@
 
     <div class="login-card">
 
-        <div class="login-logo">
-            💬
-        </div>
+        <img
+            class="login-logo-img"
+            src="./icons/icon-192.png"
+            alt="ゆうChat"
+            width="76"
+            height="76"
+        >
 
         <h1>
             ゆうChat
@@ -166,9 +174,13 @@
 
     <div class="login-card">
 
-        <div class="login-logo">
-            🔐
-        </div>
+        <img
+            class="login-logo-img"
+            src="./icons/icon-192.png"
+            alt="ゆうChat"
+            width="76"
+            height="76"
+        >
 
         <h1>
             パスワードでログイン
@@ -235,9 +247,13 @@
 
     <div class="login-card">
 
-        <div class="login-logo">
-            👤
-        </div>
+        <img
+            class="login-logo-img"
+            src="./icons/icon-192.png"
+            alt="ゆうChat"
+            width="76"
+            height="76"
+        >
 
         <h1>
             ようこそ！
@@ -295,9 +311,13 @@
 
     <div class="login-card">
 
-        <div class="login-logo">
-            🔑
-        </div>
+        <img
+            class="login-logo-img"
+            src="./icons/icon-192.png"
+            alt="ゆうChat"
+            width="76"
+            height="76"
+        >
 
         <h1>
             アカウントを探す
@@ -465,6 +485,19 @@
             </button>
 
 
+            <!-- 友達に紹介（赤いボタン。端末の共有画面でゆうChatのリンクを送る） -->
+
+            <button
+                id="inviteButton"
+                class="invite-btn"
+                type="button"
+                title="友達にゆうChatを紹介"
+            >
+                <span class="invite-long">📨 友達に紹介</span>
+                <span class="invite-short">📨 紹介</span>
+            </button>
+
+
             <!-- 友達追加 -->
 
             <button
@@ -537,23 +570,23 @@
 
 
         <button
-            data-view="games"
-            type="button"
-        >
-            🎮
-            <span>
-                ゲーム
-            </span>
-        </button>
-
-
-        <button
             data-view="yuworld"
             type="button"
         >
             🎡
             <span>
                 ゆうワールド
+            </span>
+        </button>
+
+
+        <button
+            data-view="mart"
+            type="button"
+        >
+            🏪
+            <span>
+                ゆうマート
             </span>
         </button>
 
@@ -1135,6 +1168,17 @@
 
 
 
+            <!-- 🏪 ゆうマート（フリマ）。中身は yumart.js が描く -->
+
+            <section
+                id="martView"
+                class="view hidden"
+            >
+                <div id="yumartRoot" class="yuworld-root"></div>
+            </section>
+
+
+
             <!-- 💰 ゆう経済（ゆう銀行・ゆう株・総資産）。中身は script.js の renderEconomyView が描く -->
 
             <section
@@ -1147,13 +1191,15 @@
                             💰 ゆう経済
                         </h2>
                         <p>
-                            ゆう銀行・ゆう株・総資産（株価・利息・ランキングは毎日13:00に更新）
+                            ゆう銀行・ゆう株・総資産（株価・利息は毎日13:00、ランキングは9:00〜16:00に1時間おきに更新）
                         </p>
                     </div>
                     <div
                         id="economyContent"
                         class="econ-content"
                     ></div>
+                    <!-- 💸 コインを送る（yutransfer.js が描く。残高が変わるたびに描き直される economyContent の外に置く） -->
+                    <div id="transferPanel"></div>
                 </div>
             </section>
 
@@ -1173,6 +1219,7 @@
 
                 <div class="panel">
 
+                    <button id="gamesBackToWorld" class="games-back" type="button">← ゆうワールドへ</button>
 
                     <div class="panel-head">
 
@@ -1228,7 +1275,25 @@
                             data-game="shogi"
                             type="button"
                         >
-                            ♟️ 将棋
+                            ☗ 将棋
+                        </button>
+
+
+                        <button
+                            class="game-type"
+                            data-game="yacht"
+                            type="button"
+                        >
+                            🎲 ヨット
+                        </button>
+
+
+                        <button
+                            class="game-type"
+                            data-game="keshi"
+                            type="button"
+                        >
+                            🥊 消しバト
                         </button>
 
                     </div>
@@ -1369,6 +1434,18 @@
                         </select>
                     </div>
 
+                    <!-- 🌈 確変台の当選者（管理者だけ）。yukakuwinners.js が描く -->
+                    <div id="userManageKaku" class="um-section"></div>
+
+                    <!-- 📊 経済の状態（インフレの目安）。yueconomy-admin.js が描く（管理者だけ） -->
+                    <div id="userManageEconomy" class="um-section"></div>
+
+                    <!-- 🥊 最強決定戦に、最近ログインした人をまとめてエントリーさせる。yukeshi-admin.js が描く（管理者だけ） -->
+                    <div id="userManageKeshi" class="um-section"></div>
+
+                    <!-- 💸 コイン送金の申請（承認待ち）。yutransfer.js が描く（管理者だけ） -->
+                    <div id="userManageTransfers" class="um-section"></div>
+
                     <p id="userManageStatus" class="um-status"></p>
 
                     <div id="userManagePending" class="um-section hidden"></div>
@@ -1491,7 +1568,7 @@
 
 
 
-                    <!-- 総資産ランキング（毎日13:00に更新） -->
+                    <!-- 総資産ランキング（13:00 に作り、9:00〜16:00 は1時間おきに更新） -->
 
                     <h3>
                         🏆 総資産ランキング
@@ -1549,7 +1626,7 @@
      OFF のとき（とテスト環境）は、data-app-src のアプリ本体を読み込む -->
 <script
     src="./maintenance.js?v=20261009-maint-quota"
-    data-app-src="./script.js?v=20261015-yuworld3"
+    data-app-src="./script.js?v=20261026-yacht9"
 ></script>
 
 
