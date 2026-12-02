@@ -1,0 +1,241 @@
+name: iPhoneアプリ（ビルドして App Store Connect へ送る）
+
+# 手で動かすときだけ動く。Mac が無くても、GitHub の macOS で作る（公開リポジトリは無料）。
+# 必要な鍵（Settings → Secrets and variables → Actions に登録）：
+#   ASC_KEY_ID      … App Store Connect の API キーの「キー ID」
+#   ASC_ISSUER_ID   … 同じ画面の「Issuer ID」
+#   ASC_KEY_P8      … ダウンロードした .p8 ファイルの中身（-----BEGIN PRIVATE KEY----- から全部）
+#   IOS_GOOGLE_SERVICE_INFO_PLIST … Firebase の iOS アプリの GoogleService-Info.plist の中身（通知用）
+on:
+  workflow_dispatch:
+    inputs:
+      upload:
+        description: "App Store Connect へ送る（false なら、ビルドの確認だけ）"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+env:
+  TEAM_ID: QAQ2VTWZCF
+  BUNDLE_ID: jp.yuchat.app
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+
+      - name: 鍵が登録されているか確認
+        env: { K1: "${{ secrets.ASC_KEY_ID }}", K2: "${{ secrets.ASC_ISSUER_ID }}", K3: "${{ secrets.ASC_KEY_P8 }}", K4: "${{ secrets.IOS_GOOGLE_SERVICE_INFO_PLIST }}" }
+        run: |
+          for v in K1 K2 K3 K4; do [ -n "${!v}" ] || { echo "::error::ASC_KEY_ID / ASC_ISSUER_ID / ASC_KEY_P8 / IOS_GOOGLE_SERVICE_INFO_PLIST のどれかが未登録です"; exit 1; }; done
+
+      - name: Xcode 26 を使う（App Store は iOS 26 SDK 以降でないと受け付けない）
+        run: |
+          X=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          [ -n "$X" ] && sudo xcode-select -s "$X/Contents/Developer"
+          xcodebuild -version
+
+      - name: Capacitor などを入れる
+        working-directory: ios-app
+        run: npm install --no-audit --no-fund
+
+      - name: アプリに入れる画面を作る（賭けの機能・サポーター・管理者の画面を、最初から入れない版。コメントも消す。残っていたらここで失敗する）
+        run: node ios-app/build-www.mjs
+
+      - name: iOS のプロジェクトを作る
+        working-directory: ios-app
+        run: |
+          npx cap add ios
+          npx cap sync ios
+
+      - name: 通知の設定（Firebase の設定ファイル・通知の権限・AppDelegate）
+        working-directory: ios-app
+        env: { PLIST: "${{ secrets.IOS_GOOGLE_SERVICE_INFO_PLIST }}" }
+        run: |
+          set -e
+          printf '%s\n' "$PLIST" > ios/App/App/GoogleService-Info.plist
+          plutil -lint ios/App/App/GoogleService-Info.plist
+          cat > ios/App/App/App.entitlements <<'EN'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict><key>aps-environment</key><string>production</string></dict></plist>
+          EN
+          # Xcode のプロジェクトに、設定ファイルと権限ファイルを足す（App の部分だけ。Pods の部品には付けない）
+          ruby -e '
+            require "xcodeproj"
+            pr = Xcodeproj::Project.open("ios/App/App.xcodeproj")
+            t = pr.targets.find { |x| x.name == "App" }
+            grp = pr.main_group.find_subpath("App", true)
+            f = grp.new_file("GoogleService-Info.plist"); t.resources_build_phase.add_file_reference(f)
+            grp.new_file("App.entitlements")
+            t.build_configurations.each { |c| c.build_settings["CODE_SIGN_ENTITLEMENTS"] = "App/App.entitlements" }
+            pr.save
+          '
+          echo "---- AppDelegate（書き換え前）"; cat ios/App/App/AppDelegate.swift
+          python3 - <<'PY'
+          import re
+          p = "ios/App/App/AppDelegate.swift"
+          s = open(p).read()
+          s = re.sub(r"^import UIKit", "import UIKit\nimport FirebaseCore\nimport FirebaseMessaging", s, count=1, flags=re.M)
+          s, n1 = re.subn(r"(didFinishLaunchingWithOptions[^{]*\{)", r"\1\n        FirebaseApp.configure()", s, count=1)
+          if "capacitorDidRegisterForRemoteNotifications" in s:
+              s, n2 = re.subn(r"^(\s*)NotificationCenter\.default\.post\(name: \.capacitorDidRegisterForRemoteNotifications", r"\1Messaging.messaging().apnsToken = deviceToken\n\1NotificationCenter.default.post(name: .capacitorDidRegisterForRemoteNotifications", s, count=1, flags=re.M)
+          else:
+              extra = """
+              func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+                  Messaging.messaging().apnsToken = deviceToken
+                  NotificationCenter.default.post(name: .capacitorDidRegisterForRemoteNotifications, object: deviceToken)
+              }
+              func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+                  NotificationCenter.default.post(name: .capacitorDidFailToRegisterForRemoteNotifications, object: error)
+              }
+          """
+              i = s.rstrip().rfind("}")
+              s = s[:i] + extra + "\n}\n"; n2 = 1
+          assert n1 == 1 and n2 == 1, f"AppDelegate を書き換えられませんでした（{n1},{n2}）"
+          open(p, "w").write(s)
+          PY
+          echo "---- AppDelegate（書き換え後）"
+          sed -n 1,60p ios/App/App/AppDelegate.swift
+
+      - name: アイコン（1024px・透明なし）と、Info.plist の説明文
+        working-directory: ios-app
+        run: |
+          set -e
+          ICON=ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png
+          sips -z 1024 1024 ../icons/icon-512.png --out /tmp/i.png
+          sips -s format jpeg /tmp/i.png --out /tmp/i.jpg      # 透明を無くす（App Store は透明のアイコンを断る）
+          sips -s format png /tmp/i.jpg --out "$ICON"
+          P=ios/App/App/Info.plist
+          pb() { /usr/libexec/PlistBuddy -c "Delete :$1" "$P" 2>/dev/null || true; /usr/libexec/PlistBuddy -c "Add :$1 $2 $3" "$P"; }
+          pb NSCameraUsageDescription string "YuSnap の写真を撮るために、カメラを使います。"
+          pb NSPhotoLibraryUsageDescription string "チャットに送る写真を選ぶために、写真を使います。"
+          pb NSMicrophoneUsageDescription string "カメラの利用にあわせて、マイクの許可を求められることがあります。録音はしません。"
+          pb ITSAppUsesNonExemptEncryption bool false
+          /usr/libexec/PlistBuddy -c "Delete :UIBackgroundModes" "$P" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes array" "$P"
+          /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes:0 string remote-notification" "$P"
+          cat "$P" | head -50
+
+      - name: シミュレーターで起動して確かめる（起動→ゲストで始める→各画面→アカウント削除。止まる・エラーがあれば失敗して、App Store に送らない）
+        working-directory: ios-app
+        run: |
+          set -e
+          cp simcheck/simcheck.js ios/App/App/public/simcheck.js
+          python3 - <<'PY'
+          p = "ios/App/App/public/index.html"
+          s = open(p, encoding="utf-8").read()
+          assert "</body>" in s
+          s = s.replace("</body>", '<script src="./simcheck.js"></script></body>', 1)
+          open(p, "w", encoding="utf-8").write(s)
+          PY
+          cd ios/App
+          WS=App.xcworkspace; [ -d "$WS" ] || WS=""
+          if [ -n "$WS" ]; then TARGET=(-workspace "$WS"); else TARGET=(-project App.xcodeproj); fi
+          xcodebuild "${TARGET[@]}" -scheme App -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO build -quiet
+          APP=$(find "$RUNNER_TEMP/dd/Build/Products" -maxdepth 2 -name App.app -path '*iphonesimulator*' | head -1)
+          echo "app: $APP"
+          DEV=$(xcrun simctl list devices available -j | python3 -c '
+          import json,sys
+          d=json.load(sys.stdin)["devices"]
+          c=[(rt,x["udid"],x["name"]) for rt,xs in d.items() if "iOS" in rt for x in xs if x["name"].startswith("iPhone")]
+          c.sort(key=lambda t: t[0]); print(c[-1][1])')
+          echo "device: $DEV"
+          xcrun simctl boot "$DEV" || true
+          xcrun simctl bootstatus "$DEV" -b
+          xcrun simctl install "$DEV" "$APP"
+          mkdir -p "$RUNNER_TEMP/sim"
+          R="$RUNNER_TEMP/sim/report.log"; : > "$R"
+          # アプリからの結果の受け口（127.0.0.1:8899。届いた行をファイルに足す）
+          python3 -c '
+          import http.server, sys
+          out = sys.argv[1]
+          class H(http.server.BaseHTTPRequestHandler):
+              def do_POST(self):
+                  n = int(self.headers.get("Content-Length") or 0)
+                  open(out, "ab").write(self.rfile.read(n) + b"\n")
+                  self.send_response(204); self.send_header("Access-Control-Allow-Origin", "*"); self.end_headers()
+              def log_message(self, *a): pass
+          http.server.HTTPServer(("127.0.0.1", 8899), H).serve_forever()
+          ' "$R" &
+          xcrun simctl launch --console-pty --terminate-running-process "$DEV" jp.yuchat.app > "$RUNNER_TEMP/sim/app.log" 2>&1 &
+          for i in $(seq 1 45); do
+            sleep 6
+            xcrun simctl io "$DEV" screenshot "$RUNNER_TEMP/sim/shot-$(printf %02d $i).png" >/dev/null 2>&1 || true
+            grep -a -q "SIMCHECK DONE" "$R" "$RUNNER_TEMP/sim/app.log" 2>/dev/null && break
+          done
+          sleep 2; xcrun simctl io "$DEV" screenshot "$RUNNER_TEMP/sim/shot-final.png" >/dev/null 2>&1 || true
+          echo "---- アプリからの結果"; cat "$R" | tail -150
+          echo "---- アプリのログ"; grep -a -E "SIMCHECK|error|Error|⚡️" "$RUNNER_TEMP/sim/app.log" | grep -v "SIMCHECK state" | tail -80 || true
+          # 最後の画面を、小さくしてログに残す（成果物を開けないときに見るため）
+          sips -Z 420 "$RUNNER_TEMP/sim/shot-final.png" --out /tmp/small.png >/dev/null 2>&1 && sips -s format jpeg -s formatOptions 55 /tmp/small.png --out /tmp/small.jpg >/dev/null 2>&1 && { echo "SHOT-BEGIN"; base64 -i /tmp/small.jpg | tr -d '\n'; echo; echo "SHOT-END"; } || true
+          grep -a -q "SIMCHECK RESULT OK" "$R" "$RUNNER_TEMP/sim/app.log" || { echo "::error::シミュレーターでの確認に失敗しました（上のログと、成果物のスクリーンショットを見てください）"; exit 1; }
+          xcrun simctl shutdown "$DEV" || true
+
+      - name: シミュレーターの記録（スクリーンショット・ログ）を残す
+        if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: simcheck, path: "${{ runner.temp }}/sim", if-no-files-found: ignore, retention-days: 14 }
+
+      - name: 確認用のスクリプトを外して、App Store に送る画面に戻す
+        working-directory: ios-app
+        run: |
+          set -e
+          npx cap copy ios
+          if grep -q simcheck ios/App/App/public/index.html || [ -f ios/App/App/public/simcheck.js ]; then echo "::error::確認用のスクリプトが残っています"; exit 1; fi
+
+      - name: 鍵のファイルを作る
+        env: { P8: "${{ secrets.ASC_KEY_P8 }}" }
+        run: |
+          mkdir -p "$RUNNER_TEMP/k"; printf '%s\n' "$P8" > "$RUNNER_TEMP/k/AuthKey.p8"; chmod 600 "$RUNNER_TEMP/k/AuthKey.p8"
+
+      - name: ビルド（archive・署名は、次の書き出しでする。開発用の端末が無くても通すため）
+        working-directory: ios-app/ios/App
+        env: { KEY_ID: "${{ secrets.ASC_KEY_ID }}", ISSUER: "${{ secrets.ASC_ISSUER_ID }}" }
+        run: |
+          WS=App.xcworkspace; [ -d "$WS" ] || WS=""
+          if [ -n "$WS" ]; then TARGET=(-workspace "$WS"); else TARGET=(-project App.xcodeproj); fi
+          xcodebuild "${TARGET[@]}" -scheme App -configuration Release -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/App.xcarchive" \
+            DEVELOPMENT_TEAM="$TEAM_ID" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            MARKETING_VERSION=1.0.0 CURRENT_PROJECT_VERSION="${{ github.run_number }}" archive
+
+      - name: 通知の権限（aps-environment）を、アプリに入れる（署名なしで作った archive には入らないため、仮の署名で権限だけ埋め込む。本番の署名は、次の書き出しでやり直す）
+        run: |
+          set -e
+          APP="$RUNNER_TEMP/App.xcarchive/Products/Applications/App.app"
+          for f in "$APP"/Frameworks/*.framework; do [ -d "$f" ] && codesign --force --sign - "$f"; done
+          codesign --force --sign - --entitlements ios-app/ios/App/App/App.entitlements "$APP"
+          echo "---- 埋め込まれた権限"; codesign -d --entitlements - "$APP" 2>&1 | tee /tmp/ent.txt
+          grep -q "aps-environment" /tmp/ent.txt || { echo "::error::aps-environment が、アプリに入っていません（通知が使えません）"; exit 1; }
+
+      - name: 書き出して App Store Connect へ送る
+        if: ${{ inputs.upload }}
+        env: { KEY_ID: "${{ secrets.ASC_KEY_ID }}", ISSUER: "${{ secrets.ASC_ISSUER_ID }}" }
+        run: |
+          cat > "$RUNNER_TEMP/export.plist" <<PL
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>teamID</key><string>$TEAM_ID</string>
+            <key>destination</key><string>upload</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>uploadSymbols</key><true/>
+          </dict></plist>
+          PL
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/App.xcarchive" -exportPath "$RUNNER_TEMP/out" \
+            -exportOptionsPlist "$RUNNER_TEMP/export.plist" -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/k/AuthKey.p8" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER"
+
+      - name: 鍵のファイルを消す
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/k"

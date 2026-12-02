@@ -1514,7 +1514,9 @@ button {
     display: grid;
 
     grid-template-columns:
-        repeat(8, 1fr);
+        repeat(8, minmax(0, 1fr));
+    grid-template-rows:
+        repeat(8, minmax(0, 1fr));
 
     border: 4px solid #111;
 
@@ -1522,6 +1524,10 @@ button {
 }
 
 .othello-cell {
+    min-width: 0;
+    min-height: 0;
+    padding: 0;
+    overflow: hidden;
     border: 1px solid rgba(255,255,255,.55);
 
     /* マス目は <button> なので、ブラウザ標準のボタンの色（灰色）が盤面の緑を隠していた */
@@ -6596,3 +6602,682 @@ button.secondary {
     background: #fff3d6;
     color: #7a4a00;
 }
+
+
+/* ==================================================
+   アプリ版（スマホ）のレイアウト
+   ・html に app-mode が付いているとき（アプリ版、または確認用の ?app=1）だけ、幅 700px 以下で効く
+   ・Web版（app-mode なし）と、iPad（幅が広い）は、いままでと同じ
+================================================== */
+
+/* Web版と、アプリ版でも幅の広い画面（iPad など）では、アプリ用の部品を出さない */
+.app-only { display: none; }
+html:not(.app-mode) .app-only { display: none !important; }
+@media (min-width: 701px) {
+    html.app-mode .app-only:not(.app-account):not([data-view]) { display: none !important; }
+}
+.chat-top { display: contents; }
+.app-chat-preview, .app-chat-time { display: none; }
+.account-delete-area { margin: 28px 0 12px; text-align: center; }
+.account-delete-link { border: 0; background: transparent; color: #999; font-size: 12px; text-decoration: underline; }
+.chat-back { display: none; }
+
+@media (max-width: 700px) {
+
+    html.app-mode .app-only { display: revert; }
+
+    /* ---- 全体：上下の安全領域をよける ---- */
+    html.app-mode .app {
+        height: 100dvh;
+    }
+
+    html.app-mode .header {
+        height: calc(52px + env(safe-area-inset-top, 0px));
+        padding: env(safe-area-inset-top, 0px) 12px 0;
+        position: relative;
+    }
+
+    /* ---- 上の帯：画面の名前＋コイン＋「＋」だけ ---- */
+    html.app-mode .profile-area,
+    html.app-mode #inviteButton,
+    html.app-mode #addFriendButton,
+    html.app-mode #createGroupButton,
+    html.app-mode #logoutButton {
+        display: none;
+    }
+
+    html.app-mode .app-header-title {
+        font-size: 20px;
+        font-weight: 800;
+        letter-spacing: .02em;
+    }
+
+    html.app-mode .header-buttons {
+        gap: 8px;
+    }
+
+    html.app-mode .coin,
+    html.app-mode .header-buttons .icon-btn {
+        height: 40px;
+        min-width: 44px;
+        font-size: 15px;
+    }
+
+    html.app-mode .coin {
+        padding: 0 12px;
+    }
+
+    /* 「＋」は、チャットの一覧のときだけ */
+    html.app-mode .app-plus-button { display: none; }
+    html.app-mode body[data-view="chat"] .app-plus-button { display: inline-flex; align-items: center; justify-content: center; font-size: 22px; color: #2f6bff; }
+
+    html.app-mode .app-plus-menu {
+        position: absolute;
+        right: 12px;
+        top: calc(52px + env(safe-area-inset-top, 0px) - 2px);
+        z-index: 600;
+        min-width: 190px;
+        background: #fff;
+        border: 1px solid #e1e4e8;
+        border-radius: 14px;
+        box-shadow: 0 8px 24px rgba(20, 30, 60, .18);
+        overflow: hidden;
+    }
+
+    html.app-mode .app-plus-menu.hidden { display: none; }
+
+    html.app-mode .app-plus-menu button {
+        display: block;
+        width: 100%;
+        min-height: 48px;
+        padding: 0 16px;
+        border: 0;
+        border-bottom: 1px solid #eef0f3;
+        background: #fff;
+        text-align: left;
+        font-size: 15px;
+    }
+
+    html.app-mode .app-plus-menu button:last-child { border-bottom: 0; }
+
+    /* ---- 下のタブ：5つ。文字を全部見せて、ホームバーをよける ---- */
+    html.app-mode .tabs {
+        position: static;
+        order: 10;
+        height: calc(58px + env(safe-area-inset-bottom, 0px));
+        padding-bottom: env(safe-area-inset-bottom, 0px);
+        border-top: 1px solid #e1e4e8;
+        border-bottom: 0;
+        background: #fff;
+        backdrop-filter: none;
+    }
+
+    html.app-mode .tabs button[data-view="derby"],
+    html.app-mode .tabs button[data-view="yuworld"],
+    html.app-mode .tabs button[data-view="economy"] {
+        display: none;
+    }
+
+    html.app-mode .tabs button {
+        font-size: 21px;
+        gap: 1px;
+        min-height: 44px;
+    }
+
+    html.app-mode .tabs button span {
+        font-size: 10px;
+        overflow: visible;
+        text-overflow: clip;
+    }
+
+    html.app-mode .tabs button.app-only {
+        display: flex;
+    }
+
+    html.app-mode .tabs button.active {
+        color: #2f6bff;
+        border-bottom: 0;
+    }
+
+    html.app-mode .tabs .tab-label-long { display: none; }
+    html.app-mode .tabs .tab-label-short { display: inline; }
+
+    /* ---- ワークスペース：下のタブの分は、タブ自身が場所を取る ---- */
+    html.app-mode .workspace {
+        height: auto;
+        flex: 1;
+        min-height: 0;
+    }
+
+    html.app-mode #chatView {
+        padding-bottom: 0;
+    }
+
+    html.app-mode .view {
+        padding-bottom: 0;
+    }
+
+    /* ---- チャット：まず会話の一覧（友達・グループ）。選ぶと会話が全画面 ---- */
+    html.app-mode body[data-view="chat"]:not(.chat-open) .sidebar {
+        display: block;
+        width: 100%;
+        padding: 6px 12px 16px;
+        border-right: 0;
+        background: #f5f7fa;
+    }
+
+    html.app-mode body[data-view="chat"]:not(.chat-open) .content {
+        display: none;
+    }
+
+    html.app-mode .sidebar .chips button {
+        min-height: 56px;
+        background: #fff;
+        border: 1px solid #e7e9ed;
+        border-radius: 14px;
+        font-size: 15px;
+    }
+
+    html.app-mode .sidebar .section-title {
+        font-size: 13px;
+        margin: 14px 4px 8px;
+    }
+
+    /* 会話を開いているあいだ：上の帯と下のタブを隠して、会話を広く使う */
+    html.app-mode body.chat-open .header,
+    html.app-mode body.chat-open .tabs {
+        display: none;
+    }
+
+    html.app-mode body[data-view="chat"].chat-open .notify-announcement {
+        display: none;
+    }
+
+    html.app-mode .chat-top {
+        display: flex;
+        align-items: center;
+        flex-shrink: 0;
+        padding-top: env(safe-area-inset-top, 0px);
+        background: #fff;
+        border-bottom: 1px solid #e7e9ed;
+    }
+
+    html.app-mode .chat-back {
+        display: block;
+        flex-shrink: 0;
+        width: 48px;
+        height: 52px;
+        border: 0;
+        background: transparent;
+        color: #2f6bff;
+        font-size: 34px;
+        line-height: 1;
+    }
+
+    html.app-mode .chat-top .chat-header {
+        flex: 1;
+        min-width: 0;
+        border-bottom: 0;
+        padding-left: 0;
+    }
+
+    html.app-mode .input-area {
+        padding-bottom: calc(7px + env(safe-area-inset-bottom, 0px));
+    }
+
+    /* ---- あそぶ：大きく押せるタイル ---- */
+    html.app-mode .play-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+        padding: 16px 14px;
+    }
+
+    html.app-mode .play-tile {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 4px;
+        min-height: 128px;
+        justify-content: center;
+        padding: 14px 8px;
+        background: #fff;
+        border: 1px solid #e7e9ed;
+        border-radius: 16px;
+        text-align: center;
+    }
+
+    html.app-mode .play-tile i { font-style: normal; font-size: 38px; }
+    html.app-mode .play-tile b { font-size: 15px; }
+    html.app-mode .play-tile span { font-size: 11px; color: #777; }
+
+    /* ---- チャットの一覧：アイコン・名前・最後のメッセージ・時刻（LINE型） ---- */
+    html.app-mode .sidebar .chips { gap: 0; background: #fff; border: 1px solid #e7e9ed; border-radius: 16px; overflow: hidden; }
+    html.app-mode .sidebar .chips button {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        min-height: 66px;
+        padding: 10px 14px;
+        border: 0;
+        border-bottom: 1px solid #eef0f3;
+        border-radius: 0;
+        background: #fff;
+    }
+    html.app-mode .sidebar .chips button:last-child { border-bottom: 0; }
+    html.app-mode .sidebar .chips .friend-avatar,
+    html.app-mode .sidebar .chips .group-avatar { width: 46px; height: 46px; min-width: 46px; font-size: 20px; }
+    html.app-mode .sidebar .chips .friend-info,
+    html.app-mode .sidebar .chips .group-info { flex: 1; min-width: 0; }
+    html.app-mode .sidebar .chips .friend-name,
+    html.app-mode .sidebar .chips .group-name { font-size: 15px; font-weight: 700; }
+    html.app-mode .sidebar .chips .group-members { display: none; }
+    html.app-mode .app-chat-preview { display: block; color: #777; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+    html.app-mode .app-chat-time { display: block; align-self: flex-start; color: #999; font-size: 11px; white-space: nowrap; padding-top: 4px; }
+
+    /* ---- マイページ：プロフィール→紹介→設定。ログアウトはいちばん下 ---- */
+    html.app-mode .app-account {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        margin: 0 0 16px;
+    }
+    html.app-mode .app-account-bottom { margin: 20px 0 4px; }
+    html.app-mode .app-profile {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        padding: 14px;
+        background: #fff;
+        border: 1px solid #e7e9ed;
+        border-radius: 16px;
+    }
+    html.app-mode .app-profile-avatar {
+        width: 58px; height: 58px; border-radius: 50%; background: #eef0f3;
+        display: flex; align-items: center; justify-content: center; overflow: hidden; font-size: 28px; flex-shrink: 0;
+    }
+    html.app-mode .app-profile-avatar img { width: 100%; height: 100%; object-fit: cover; }
+    html.app-mode .app-profile-avatar img.hidden, html.app-mode .app-profile-avatar .hidden { display: none; }
+    html.app-mode .app-profile b { display: block; font-size: 18px; }
+    html.app-mode .app-profile div > span { color: #777; font-size: 13px; }
+    html.app-mode .app-section { color: #777; font-size: 12px; font-weight: 700; margin: 6px 4px -4px; }
+    html.app-mode .app-menu { background: #fff; border: 1px solid #e7e9ed; border-radius: 14px; overflow: hidden; }
+    html.app-mode .app-menu button {
+        display: flex; justify-content: space-between; align-items: center;
+        width: 100%; min-height: 50px; padding: 0 16px;
+        border: 0; border-bottom: 1px solid #eef0f3; background: #fff; font-size: 15px; text-align: left;
+    }
+    html.app-mode .app-menu button:last-child { border-bottom: 0; }
+    html.app-mode .app-menu button span:last-child { color: #aaa; }
+    html.app-mode .app-invite {
+        min-height: 52px; border: 0; border-radius: 14px;
+        background: #d9423a; color: #fff; font-weight: 700; font-size: 15px;
+    }
+    html.app-mode .app-logout { color: #d9423a; }
+    html.app-mode #mypageView .panel > h2:first-child { display: none; }
+    html.app-mode .account-delete-area { display: none; }
+}
+
+
+/* ==================================================
+   アプリ版：通知の案内（バナー・設定のやり方の説明）は出さない。通知は、マイページのボタンで自分でONにする
+================================================== */
+html.app-mode .notify-announcement { display: none !important; }
+html.app-mode #notificationButton:not([data-state="on"]):not([data-state="denied"]) + #notificationStatus { display: none; }
+
+.invite-code-note { margin: 14px 0 6px; font-size: 13px; color: #666; }
+#inviteCodeInput { text-transform: uppercase; letter-spacing: .12em; text-align: center; }
+
+
+/* ==================================================
+   ⭐ ゆうChat サポーター（有料プラン）
+   ・目印（名前の横の金色の「Y」）、設定・案内の画面、マイページのカード、確変台の見た目と演出（自分の画面だけ）
+================================================== */
+.sup-mark { display: inline-flex; vertical-align: -2px; margin-left: 2px; line-height: 0; }
+.sup-bubble .message-time, .sup-bubble .message-read { color: inherit; opacity: .7; }
+.messages.sup-bg-dark .empty-state { color: #c5cde0; }
+
+.supporter-card { display: flex; align-items: center; gap: 14px; padding: 14px 16px; margin: 0 0 14px; border-radius: 16px; background: #1d2433; color: #fff; }
+.supporter-card.is-member { background: #fff; color: #1d2433; border: 1px solid #e7e9ed; }
+.supporter-card-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.supporter-card-text b { font-size: 16px; }
+.supporter-card-text span { font-size: 12px; line-height: 1.5; opacity: .8; }
+.supporter-card-go { flex: none; min-height: 40px; padding: 0 14px; border: 0; border-radius: 12px; background: #2f6bff; color: #fff; font-weight: 700; font-size: 13px; }
+
+.sup-overlay { position: fixed; inset: 0; z-index: 5000; background: rgba(20, 28, 48, .55); display: flex; align-items: flex-end; justify-content: center; }
+.sup-sheet { position: relative; width: min(100%, 520px); max-height: 94dvh; overflow-y: auto; background: #f5f7fa; color: #1d2433; border-radius: 24px 24px 0 0; padding: 22px 18px calc(24px + env(safe-area-inset-bottom, 0px)); box-sizing: border-box; }
+@media (min-width: 701px) { .sup-overlay { align-items: center; } .sup-sheet { border-radius: 24px; max-height: 90dvh; } }
+.sup-close { position: absolute; top: 12px; right: 12px; width: 44px; height: 44px; border: 1px solid #e1e4e8; border-radius: 50%; background: #fff; font-size: 22px; line-height: 1; color: #1d2433; }
+.sup-hero { display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; padding: 8px 0 14px; }
+.sup-hero h2 { margin: 0; font-size: 24px; }
+.sup-hero p { margin: 0; font-size: 14px; line-height: 1.7; color: #667089; }
+.sup-hero-sm { flex-direction: row; text-align: left; align-items: center; gap: 12px; padding: 4px 48px 12px 0; }
+.sup-hero-sm h2 { font-size: 18px; }
+.sup-hero-sm p { font-size: 13px; }
+.sup-plans { display: flex; flex-direction: column; gap: 12px; margin: 6px 0 14px; }
+.sup-plan { position: relative; display: flex; justify-content: space-between; align-items: center; gap: 10px; text-align: left; min-height: 72px; padding: 14px 16px; border-radius: 16px; border: 2px solid #e1e4e8; background: #fff; color: #1d2433; font: inherit; cursor: pointer; }
+.sup-plan.on { border-color: #2f6bff; background: #eef3ff; }
+.sup-plan b { display: block; font-size: 16px; }
+.sup-plan small { display: block; font-size: 12px; color: #667089; font-weight: 400; }
+.sup-price { font-size: 20px; font-weight: 800; white-space: nowrap; }
+.sup-price small { display: inline; }
+.sup-plan-tag { position: absolute; top: -10px; right: 14px; background: #1d2433; color: #fff; font-size: 11px; font-weight: 700; padding: 2px 10px; border-radius: 99px; }
+.sup-perks { list-style: none; margin: 0 0 14px; padding: 4px 16px; background: #fff; border: 1px solid #e7e9ed; border-radius: 16px; }
+.sup-perks li { display: flex; gap: 12px; padding: 11px 0; border-bottom: 1px solid #eef0f3; font-size: 14px; line-height: 1.6; }
+.sup-perks li small { display: block; font-size: 12px; color: #667089; }
+.sup-perks-head { font-size: 13px !important; color: #667089; font-weight: 700; }
+.sup-perks-more { border-bottom: 0 !important; color: #667089; font-size: 13px !important; }
+.sup-check { flex: none; width: 20px; height: 20px; border-radius: 50%; background: #e8b230; color: #fff; font-size: 12px; font-weight: 800; display: grid; place-items: center; margin-top: 2px; }
+.sup-cta { width: 100%; min-height: 52px; border: 0; border-radius: 14px; background: #2f6bff; color: #fff; font-size: 16px; font-weight: 700; margin-top: 6px; }
+.sup-cta:disabled { background: #aab4cc; }
+.sup-note { margin: 10px 2px; font-size: 13px; line-height: 1.7; color: #667089; }
+.sup-fine { margin: 8px 2px 0; font-size: 11px; line-height: 1.7; color: #667089; text-align: center; }
+.sup-ok { color: #1f9d63; font-weight: 700; font-size: 14px; margin: 10px 2px; }
+.sup-err { color: #d9423a; font-weight: 700; font-size: 14px; margin: 10px 2px; }
+.sup-tabs { display: flex; gap: 6px; margin: 4px 0 14px; }
+.sup-tabs button { flex: 1; min-height: 42px; border: 1px solid #e1e4e8; border-radius: 12px; background: #fff; font-size: 13px; color: #667089; }
+.sup-tabs button.on { background: #1d2433; border-color: #1d2433; color: #fff; font-weight: 700; }
+.sup-group { margin: 0 0 16px; }
+.sup-group-title { font-size: 13px; font-weight: 700; color: #667089; margin: 0 2px 8px; }
+.sup-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.sup-chip { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 72px; padding: 8px 4px; border: 2px solid #e1e4e8; border-radius: 12px; background: #fff; color: #1d2433; font: inherit; }
+.sup-chip.on { border-color: #2f6bff; background: #eef3ff; }
+.sup-chip small { font-size: 10.5px; line-height: 1.2; text-align: center; }
+.sup-sw { width: 36px; height: 36px; border-radius: 10px; border: 1px solid rgba(0, 0, 0, .08); }
+.sup-sw-bg { width: 44px; height: 36px; }
+.sup-sw-text { width: 36px; height: 36px; display: grid; place-items: center; font-size: 22px; font-weight: 800; }
+.sup-preview { border-radius: 16px; padding: 16px; margin: 0 0 16px; border: 1px solid #e1e4e8; background: #fff; }
+.sup-prev-row { display: flex; align-items: center; gap: 4px; font-weight: 700; margin-bottom: 6px; }
+.sup-prev-bubble { display: inline-block; max-width: 80%; padding: 9px 12px; border-radius: 14px; background: #fff; border: 1px solid #e1e4e8; font-size: 14px; }
+.sup-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.sup-card { display: flex; flex-direction: column; gap: 4px; padding: 14px; background: #fff; border: 1px solid #e7e9ed; border-radius: 14px; }
+.sup-card span { font-size: 12px; color: #667089; }
+.sup-card b { font-size: 18px; }
+.sup-card small { font-size: 11px; color: #667089; }
+.sup-textarea { width: 100%; box-sizing: border-box; border: 1px solid #e1e4e8; border-radius: 12px; padding: 12px; font: inherit; font-size: 15px; background: #fff; resize: vertical; }
+
+.sup-fx { position: fixed; top: -40px; z-index: 9999; pointer-events: none; animation: sup-fall 2.2s ease-in forwards; }
+@keyframes sup-fall { to { transform: translateY(110vh) rotate(360deg); opacity: .9; } }
+@media (prefers-reduced-motion: reduce) { .sup-fx { display: none; } }
+
+#yuworldRoot[data-kk-theme="gold"] .yw-kaku-banner { background: linear-gradient(90deg,#ffe08a,#e8b230,#b8820f); background-size: 100% 100%; animation: none; color: #4a3600; text-shadow: none; }
+#yuworldRoot[data-kk-theme="gold"] .yw-kaku-badge { background: linear-gradient(90deg,#ffe08a,#e8b230,#b8820f); color: #4a3600; animation: none; }
+#yuworldRoot[data-kk-theme="gold"] .yw-machine.yw-kaku { animation: none !important; box-shadow: 0 0 0 2px #e8b230, 0 0 18px #e8b23099 !important; }
+#yuworldRoot[data-kk-theme="neon"] .yw-kaku-banner { background: linear-gradient(90deg,#00f5d4,#00bbf9,#9b5de5); background-size: 100% 100%; animation: none; color: #06222b; text-shadow: none; }
+#yuworldRoot[data-kk-theme="neon"] .yw-kaku-badge { background: linear-gradient(90deg,#00f5d4,#00bbf9,#9b5de5); color: #06222b; animation: none; }
+#yuworldRoot[data-kk-theme="neon"] .yw-machine.yw-kaku { animation: none !important; box-shadow: 0 0 0 2px #00bbf9, 0 0 18px #00bbf999 !important; }
+#yuworldRoot[data-kk-theme="sakura"] .yw-kaku-banner { background: linear-gradient(90deg,#ffd1e0,#ff8fb1,#ffb3c7); background-size: 100% 100%; animation: none; color: #5a1630; text-shadow: none; }
+#yuworldRoot[data-kk-theme="sakura"] .yw-kaku-badge { background: linear-gradient(90deg,#ffd1e0,#ff8fb1,#ffb3c7); color: #5a1630; animation: none; }
+#yuworldRoot[data-kk-theme="sakura"] .yw-machine.yw-kaku { animation: none !important; box-shadow: 0 0 0 2px #ff8fb1, 0 0 18px #ff8fb199 !important; }
+#yuworldRoot[data-kk-theme="ocean"] .yw-kaku-banner { background: linear-gradient(90deg,#7ad7ff,#2f6bff,#1b3fa8); background-size: 100% 100%; animation: none; color: #ffffff; text-shadow: none; }
+#yuworldRoot[data-kk-theme="ocean"] .yw-kaku-badge { background: linear-gradient(90deg,#7ad7ff,#2f6bff,#1b3fa8); color: #ffffff; animation: none; }
+#yuworldRoot[data-kk-theme="ocean"] .yw-machine.yw-kaku { animation: none !important; box-shadow: 0 0 0 2px #2f6bff, 0 0 18px #2f6bff99 !important; }
+#yuworldRoot[data-kk-theme="fire"] .yw-kaku-banner { background: linear-gradient(90deg,#ffd34d,#ff7a1a,#d9291c); background-size: 100% 100%; animation: none; color: #ffffff; text-shadow: none; }
+#yuworldRoot[data-kk-theme="fire"] .yw-kaku-badge { background: linear-gradient(90deg,#ffd34d,#ff7a1a,#d9291c); color: #ffffff; animation: none; }
+#yuworldRoot[data-kk-theme="fire"] .yw-machine.yw-kaku { animation: none !important; box-shadow: 0 0 0 2px #ff7a1a, 0 0 18px #ff7a1a99 !important; }
+#yuworldRoot[data-kk-theme="forest"] .yw-kaku-banner { background: linear-gradient(90deg,#9be37e,#2bb673,#0f6b4a); background-size: 100% 100%; animation: none; color: #ffffff; text-shadow: none; }
+#yuworldRoot[data-kk-theme="forest"] .yw-kaku-badge { background: linear-gradient(90deg,#9be37e,#2bb673,#0f6b4a); color: #ffffff; animation: none; }
+#yuworldRoot[data-kk-theme="forest"] .yw-machine.yw-kaku { animation: none !important; box-shadow: 0 0 0 2px #2bb673, 0 0 18px #2bb67399 !important; }
+#yuworldRoot[data-kk-theme="night"] .yw-kaku-banner { background: linear-gradient(90deg,#6c63ff,#3b2fb8,#141b33); background-size: 100% 100%; animation: none; color: #ffffff; text-shadow: none; }
+#yuworldRoot[data-kk-theme="night"] .yw-kaku-badge { background: linear-gradient(90deg,#6c63ff,#3b2fb8,#141b33); color: #ffffff; animation: none; }
+#yuworldRoot[data-kk-theme="night"] .yw-machine.yw-kaku { animation: none !important; box-shadow: 0 0 0 2px #6c63ff, 0 0 18px #6c63ff99 !important; }
+
+/* ==================================================
+   ✨ サポーターのアンロック演出（約5秒）と特典の紹介
+   ・0〜3.8秒：マークの影が、だんだん金色に光る → 3.85秒：「キラン」（白い光と4つの角の星）→ 4.2秒：文字
+================================================== */
+.sup-unlock { position: fixed; inset: 0; z-index: 6000; display: flex; align-items: center; justify-content: center; background: radial-gradient(circle at 50% 42%, #1c2440 0%, #0b0f1d 70%); animation: sup-ul-in .5s ease-out both; color: #fff; }
+@keyframes sup-ul-in { from { opacity: 0; } to { opacity: 1; } }
+.sup-unlock-skip { position: absolute; top: calc(14px + env(safe-area-inset-top, 0px)); right: 14px; min-height: 44px; padding: 0 16px; border: 1px solid rgba(255, 255, 255, .35); border-radius: 22px; background: rgba(255, 255, 255, .08); color: #fff; font-size: 13px; }
+.sup-unlock-stage { position: relative; display: flex; flex-direction: column; align-items: center; gap: 22px; }
+.sup-unlock-mark { width: min(46vw, 200px); height: auto; overflow: visible; animation: sup-ul-pop 5s ease-in-out both; }
+.sup-unlock-gold { opacity: 0; filter: drop-shadow(0 0 0 rgba(255, 214, 102, 0)); animation: sup-ul-glow 3.9s ease-in forwards; }
+@keyframes sup-ul-glow {
+  0% { opacity: 0; filter: drop-shadow(0 0 0 rgba(255, 214, 102, 0)); }
+  25% { opacity: .18; filter: drop-shadow(0 0 4px rgba(255, 214, 102, .35)); }
+  55% { opacity: .42; filter: drop-shadow(0 0 10px rgba(255, 214, 102, .55)); }
+  85% { opacity: .75; filter: drop-shadow(0 0 20px rgba(255, 214, 102, .8)); }
+  100% { opacity: 1; filter: drop-shadow(0 0 30px rgba(255, 224, 138, 1)); }
+}
+@keyframes sup-ul-pop { 0%, 76% { transform: scale(1); } 80% { transform: scale(1.14); } 88% { transform: scale(1.04); } 100% { transform: scale(1); } }
+.sup-unlock-flash { position: fixed; inset: 0; pointer-events: none; background: radial-gradient(circle at 50% 42%, #fff 0%, rgba(255, 244, 200, .85) 22%, transparent 62%); opacity: 0; animation: sup-ul-flash 1s ease-out 3.85s both; }
+@keyframes sup-ul-flash { 0% { opacity: 0; } 12% { opacity: .95; } 100% { opacity: 0; } }
+.sup-unlock-star { position: absolute; top: calc(min(46vw, 200px) / 2 - 80px); left: 50%; width: 160px; height: 160px; margin-left: -80px; opacity: 0; pointer-events: none;
+  background: conic-gradient(from 0deg at 50% 50%, transparent 0 40deg, #fff 45deg, transparent 50deg 130deg, #fff 135deg, transparent 140deg 220deg, #fff 225deg, transparent 230deg 310deg, #fff 315deg, transparent 320deg);
+  -webkit-mask: radial-gradient(circle, #000 0, #000 30%, transparent 70%); mask: radial-gradient(circle, #000 0, #000 30%, transparent 70%);
+  animation: sup-ul-star 1.1s ease-out 3.85s both; }
+@keyframes sup-ul-star { 0% { opacity: 0; transform: scale(.2) rotate(0deg); } 25% { opacity: 1; transform: scale(1.5) rotate(20deg); } 100% { opacity: 0; transform: scale(2.2) rotate(60deg); } }
+.sup-unlock-title { margin: 0; font-size: 22px; line-height: 1.5; text-align: center; letter-spacing: .06em; opacity: 0; animation: sup-ul-in .8s ease-out 4.2s both; text-shadow: 0 0 14px rgba(255, 214, 102, .6); }
+.sup-unlock.is-reduced .sup-unlock-mark, .sup-unlock.is-reduced .sup-unlock-flash, .sup-unlock.is-reduced .sup-unlock-star { animation: none; }
+.sup-unlock.is-reduced .sup-unlock-flash, .sup-unlock.is-reduced .sup-unlock-star { display: none; }
+.sup-unlock.is-reduced .sup-unlock-gold { animation: sup-ul-in .4s ease-out forwards; opacity: 1; filter: drop-shadow(0 0 12px rgba(255, 224, 138, .8)); }
+.sup-unlock.is-reduced .sup-unlock-title { animation: sup-ul-in .4s ease-out .3s both; }
+
+.sup-unlock-perks { align-items: flex-end; background: rgba(10, 14, 28, .82); }
+@media (min-width: 701px) { .sup-unlock-perks { align-items: center; } }
+.sup-unlock-card { width: min(100%, 480px); max-height: 94dvh; overflow-y: auto; box-sizing: border-box; background: #f5f7fa; color: #1d2433; border-radius: 24px 24px 0 0; padding: 22px 18px calc(22px + env(safe-area-inset-bottom, 0px)); display: flex; flex-direction: column; align-items: center; gap: 12px; animation: sup-ul-up .4s ease-out both; }
+@media (min-width: 701px) { .sup-unlock-card { border-radius: 24px; } }
+@keyframes sup-ul-up { from { transform: translateY(40px); opacity: 0; } to { transform: none; opacity: 1; } }
+.sup-unlock-card h2 { margin: 0; font-size: 20px; }
+.sup-perks-flat { width: 100%; box-sizing: border-box; margin: 0; }
+.sup-unlock-notify { width: 100%; background: #fff6d6; border: 1px solid #efd98a; border-radius: 14px; padding: 12px; }
+.sup-unlock-notify p { margin: 0 0 8px; font-size: 13px; line-height: 1.6; color: #4d3d00; }
+.sup-cta-sub { background: #1d2433; margin-top: 0; min-height: 46px; }
+.sup-unlock-card .sup-cta { width: 100%; }
+.sup-later { min-height: 46px; border: 0; background: transparent; color: #667089; font-size: 14px; text-decoration: underline; }
+.sup-chip-wide { width: calc(50% - 4px); min-height: 64px; justify-content: center; }
+.sup-chip-wide b { font-size: 14px; }
+.sup-chip-wide small { color: #667089; }
+
+
+/* ==================================================
+   アプリ版（iPadなど広い画面）のレイアウト（幅 701px 以上。html に app-mode が付いているときだけ）
+   ・上のタブ7つ・左に一覧・右に会話は、Web版と同じ
+   ・サポーターの案内の画面は、左右2列（左：マーク・プラン・購入／右：特典）
+   ・マイページは、中央に1列にまとめる（サポーターのカード → 紹介 → 設定 → ログアウト）。紹介・ログアウトは、上の帯からマイページへ移す
+================================================== */
+@media (min-width: 701px) {
+
+    html.app-mode .header { padding-top: env(safe-area-inset-top, 0px); height: calc(70px + env(safe-area-inset-top, 0px)); }
+    html.app-mode #inviteButton, html.app-mode #logoutButton { display: none; }
+    html.app-mode .notify-announcement { display: none !important; }
+
+    /* サポーターの案内（サポーターでない人）：2列 */
+    html.app-mode .sup-sheet-plan {
+        width: min(100%, 980px);
+        padding: 34px 40px 32px;
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        column-gap: 36px;
+        align-content: start;
+        grid-template-areas: "hero perks" "plans perks" "cta perks" "note perks" "fine perks";
+    }
+    html.app-mode .sup-sheet-plan .sup-hero { grid-area: hero; display: grid; grid-template-columns: auto 1fr; column-gap: 16px; row-gap: 4px; text-align: left; align-items: center; padding: 0 0 10px; }
+    html.app-mode .sup-sheet-plan .sup-hero svg { grid-row: 1 / 3; }
+    html.app-mode .sup-sheet-plan .sup-plans { grid-area: plans; margin: 6px 0 14px; }
+    html.app-mode .sup-sheet-plan .sup-perks { grid-area: perks; margin: 0; align-self: start; }
+    html.app-mode .sup-sheet-plan .sup-cta { grid-area: cta; align-self: start; }
+    html.app-mode .sup-sheet-plan .sup-note { grid-area: note; margin-top: 8px; }
+    html.app-mode .sup-sheet-plan .sup-fine { grid-area: fine; text-align: left; }
+    html.app-mode .sup-sheet-plan .sup-close { top: 16px; right: 16px; }
+
+    /* マイページ：中央に1列 */
+    html.app-mode #mypageView .panel { max-width: 680px; margin-left: auto; margin-right: auto; }
+    html.app-mode #mypageView .panel > h2:first-child { display: none; }
+    html.app-mode .app-account { display: flex; flex-direction: column; gap: 10px; margin: 0 0 16px; }
+    html.app-mode .app-account-bottom { margin: 20px 0 4px; }
+    html.app-mode .app-account .app-profile { display: none; }
+    html.app-mode .app-section { color: #777; font-size: 12px; font-weight: 700; margin: 6px 4px -4px; }
+    html.app-mode .app-menu { background: #fff; border: 1px solid #e7e9ed; border-radius: 14px; overflow: hidden; }
+    html.app-mode .app-menu button { display: flex; justify-content: space-between; align-items: center; width: 100%; min-height: 54px; padding: 0 20px; border: 0; border-bottom: 1px solid #eef0f3; background: #fff; font-size: 15px; text-align: left; }
+    html.app-mode .app-menu button:last-child { border-bottom: 0; }
+    html.app-mode .app-menu button span:last-child { color: #aaa; }
+    html.app-mode .app-invite { min-height: 54px; border: 0; border-radius: 14px; background: #d9423a; color: #fff; font-weight: 700; font-size: 15px; }
+    html.app-mode .app-logout { color: #d9423a; }
+    html.app-mode .account-delete-area { display: none; }
+}
+
+
+/* ==================================================
+   アプリ版（iPad）の案A：左のメニュー（レール）＋会話の一覧＋会話の3列
+   ・幅 701px 以上で、html に app-mode が付いているときだけ。Web版（ふつう）は変えない
+   ・横向き：左に縦のメニュー。縦向き：メニューは下のタブ5つ
+   ・ダービー・ゆうワールド・ゆう経済は「あそぶ」の中（スマホ版と同じ）。「あそぶ」は4枚のカードと、今日の予定
+================================================== */
+.play-side { display: none; }
+@media (min-width: 701px) {
+
+    html.app-mode .app { display: grid; grid-template-columns: 92px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); height: 100dvh; }
+    html.app-mode .header { grid-column: 2; grid-row: 1; height: calc(56px + env(safe-area-inset-top, 0px)); }
+    html.app-mode .workspace { grid-column: 2; grid-row: 2; height: auto; min-height: 0; }
+    html.app-mode .tabs {
+        grid-column: 1; grid-row: 1 / 3;
+        position: static; order: 0;
+        flex-direction: column; align-items: center; justify-content: flex-start; gap: 6px;
+        width: 92px; height: auto;
+        padding: calc(22px + env(safe-area-inset-top, 0px)) 0 calc(18px + env(safe-area-inset-bottom, 0px));
+        background: #1d2433; border: 0; box-sizing: border-box; overflow-y: auto;
+    }
+    html.app-mode .tabs button { flex: none; width: 68px; max-width: 68px; min-height: 62px; border: 0; border-radius: 16px; color: #aab4cc; font-size: 22px; gap: 4px; }
+    html.app-mode .tabs button span { font-size: 10.5px; color: inherit; overflow: visible; text-overflow: clip; }
+    html.app-mode .tabs button.active { background: #2f6bff; color: #fff; border: 0; font-weight: 700; }
+    html.app-mode .tabs button[data-view="derby"],
+    html.app-mode .tabs button[data-view="yuworld"],
+    html.app-mode .tabs button[data-view="economy"] { display: none; }
+    html.app-mode .tabs button.app-only[data-view="play"] { display: flex; }
+    html.app-mode .tabs .tab-label-long { display: none; }
+    html.app-mode .tabs .tab-label-short { display: inline; }
+
+    /* 会話の一覧（左）：アイコン・名前・最後のメッセージ・時刻。チャット以外の画面では隠して、画面を広く使う */
+    html.app-mode .sidebar { width: 340px; padding: 6px 12px 16px; background: #f5f7fa; }
+    html.app-mode body:not([data-view="chat"]) .sidebar { display: none; }
+    html.app-mode .sidebar .section-title { font-size: 13px; margin: 14px 4px 8px; }
+    html.app-mode .sidebar .chips { gap: 0; background: #fff; border: 1px solid #e7e9ed; border-radius: 16px; overflow: hidden; }
+    html.app-mode .sidebar .chips button { display: flex; align-items: center; gap: 12px; min-height: 66px; padding: 10px 14px; border: 0; border-bottom: 1px solid #eef0f3; border-radius: 0; background: #fff; }
+    html.app-mode .sidebar .chips button.active { background: #eef3ff; }
+    html.app-mode .sidebar .chips button:last-child { border-bottom: 0; }
+    html.app-mode .sidebar .chips .friend-avatar, html.app-mode .sidebar .chips .group-avatar { width: 46px; height: 46px; min-width: 46px; font-size: 20px; }
+    html.app-mode .sidebar .chips .friend-info, html.app-mode .sidebar .chips .group-info { flex: 1; min-width: 0; }
+    html.app-mode .sidebar .chips .friend-name, html.app-mode .sidebar .chips .group-name { font-size: 15px; font-weight: 700; }
+    html.app-mode .sidebar .chips .group-members { display: none; }
+    html.app-mode .app-chat-preview { display: block; color: #777; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+    html.app-mode .app-chat-time { display: block; align-self: flex-start; color: #999; font-size: 11px; white-space: nowrap; padding-top: 4px; }
+
+    /* あそぶ：4枚のカード（左）と今日の予定（右） */
+    html.app-mode #playView.active { display: flex; gap: 24px; padding: 24px 28px; box-sizing: border-box; align-items: flex-start; }
+    html.app-mode #playView .play-grid { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 18px; padding: 0; }
+    html.app-mode .play-tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; background: #fff; border: 1px solid #e7e9ed; text-align: center; min-height: 190px; padding: 22px; border-radius: 22px; }
+    html.app-mode .play-tile i { font-size: 46px; }
+    html.app-mode .play-tile b { font-size: 20px; }
+    html.app-mode .play-tile span { font-size: 13px; }
+    html.app-mode .play-side { display: flex; flex-direction: column; gap: 4px; width: 300px; flex: none; background: #fff; border: 1px solid #e7e9ed; border-radius: 22px; padding: 20px; box-sizing: border-box; }
+    html.app-mode .play-side h4 { margin: 0 0 8px; font-size: 14px; color: #667089; }
+    html.app-mode .play-ev { display: flex; gap: 12px; padding: 11px 0; border-bottom: 1px solid #f1f3f7; align-items: baseline; }
+    html.app-mode .play-ev:last-child { border-bottom: 0; }
+    html.app-mode .play-ev b { width: 56px; flex: none; font-size: 15px; }
+    html.app-mode .play-ev span { font-size: 13px; line-height: 1.5; }
+    html.app-mode .play-ev small { display: block; color: #8a93a8; font-size: 11.5px; }
+
+    /* マイページ：2列（左：サポーター・コイン・記録・通知／右：紹介・設定）。ランキングと履歴は、下に横いっぱい */
+    html.app-mode #mypageView .panel { max-width: 1000px; display: grid; grid-template-columns: 1fr 1fr; column-gap: 24px; align-content: start; grid-template-rows: auto auto auto auto 1fr; }
+    html.app-mode #mypageView .panel > * { grid-column: 1 / -1; }
+    html.app-mode #mypageView .panel > #supporterCard { grid-column: 1; grid-row: 1; }
+    html.app-mode #mypageView .panel > .coin-card { grid-column: 1; grid-row: 2; }
+    html.app-mode #mypageView .panel > .stats { grid-column: 1; grid-row: 3; }
+    html.app-mode #mypageView .panel > .app-account:not(.app-account-bottom) { grid-column: 2; grid-row: 1 / 5; align-self: start; }
+    html.app-mode #mypageView .panel > .notification-settings { grid-column: 1; grid-row: 4; }
+}
+
+/* 縦向きのiPad：メニューは、下のタブ5つ。一覧は細く、会話を広く取る */
+@media (min-width: 701px) and (orientation: portrait) {
+    html.app-mode .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; }
+    html.app-mode .header, html.app-mode .workspace { grid-column: 1; }
+    html.app-mode .tabs {
+        grid-column: 1; grid-row: 3;
+        flex-direction: row; justify-content: space-around; align-items: stretch;
+        width: auto; padding: 0 0 env(safe-area-inset-bottom, 0px); height: calc(70px + env(safe-area-inset-bottom, 0px));
+        background: #fff; border-top: 1px solid #e1e4e8; overflow: visible; gap: 0;
+    }
+    html.app-mode .tabs button { flex: 1; width: auto; max-width: none; min-height: 0; border-radius: 0; color: #667089; }
+    html.app-mode .tabs button.active { background: transparent; color: #2f6bff; }
+    html.app-mode .sidebar { width: 290px; }
+    html.app-mode #mypageView .panel { grid-template-columns: 1fr; }
+    html.app-mode #mypageView .panel > * { grid-column: 1 !important; grid-row: auto !important; }
+    html.app-mode #playView.active { flex-direction: column; }
+    html.app-mode .play-side { width: 100%; }
+}
+
+
+/* 👥 友達申請（友達一覧の上） */
+.friend-req-box { display: flex; flex-direction: column; gap: 6px; margin: 0 0 10px; }
+.friend-req-box.hidden { display: none; }
+.friend-req { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 12px; background: #eef3ff; border: 1px solid #cdd9f7; font-size: 13.5px; }
+.friend-req.out { background: #f5f6f8; border-color: #e1e4e8; color: #667089; }
+.friend-req span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.friend-req button { min-height: 34px; padding: 0 12px; border-radius: 10px; border: 1px solid #d6dbe6; background: #fff; font-size: 13px; font-weight: 700; }
+.friend-req button.friend-req-yes { background: #2f6bff; border-color: #2f6bff; color: #fff; }
+
+/* 🚩 通報・🚫 ブロック・📜 利用規約 */
+.report-reasons { display: flex; flex-direction: column; gap: 8px; margin: 10px 0; }
+.report-reason { display: flex; gap: 8px; align-items: center; font-size: 14px; }
+.report-note { width: 100%; min-height: 70px; box-sizing: border-box; border: 1px solid #d6dbe6; border-radius: 10px; padding: 8px 10px; font-size: 14px; margin-bottom: 8px; }
+.blocked-box { margin: 18px 0 8px; } .blocked-box h3 { margin: 0 0 8px; font-size: 14px; }
+.blocked-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid #eef0f3; } .blocked-row span { flex: 1; }
+.blocked-row button { min-height: 32px; padding: 0 12px; border-radius: 10px; border: 1px solid #d6dbe6; background: #fff; font-weight: 700; }
+.blocked-none { margin: 0; color: #8a93a8; font-size: 13px; }
+.legal-links { margin: 12px 0 4px; font-size: 13px; } .legal-links a { color: #667089; }
+.terms-overlay { position: fixed; inset: 0; z-index: 100001; background: rgba(10, 20, 40, .6); display: flex; align-items: center; justify-content: center; padding: 16px; }
+.terms-card { background: #fff; border-radius: 18px; padding: 18px; max-width: 440px; max-height: 90vh; overflow-y: auto; font-size: 14px; line-height: 1.6; }
+.terms-card h3 { margin: 0 0 8px; font-size: 17px; } .terms-card ul { padding-left: 18px; margin: 8px 0; }
+.terms-links { margin: 8px 0 12px; } .terms-links a { color: #2f6bff; font-weight: 700; }
+.terms-buttons { display: flex; gap: 8px; } .terms-buttons button { flex: 1; min-height: 44px; border-radius: 12px; border: 1px solid #d6dbe6; background: #fff; font-weight: 700; font-size: 14px; }
+.terms-buttons .terms-yes { background: #2f6bff; border-color: #2f6bff; color: #fff; }
+
+/* iPhone アプリの中：Google ログインは出さない（Google が埋め込み画面でのログインを断るため） */
+.native-app #googleLoginButton { display: none !important; }
+.supporter-card[hidden] { display: none; }
+html { touch-action: manipulation; }   /* ダブルタップでの拡大をしない */
+/* iPhone アプリの中：Google ログイン（アカウントを探す画面も）と、招待コードは出さない。招待コードは、Web版で新しい人が勝手に入らないようにする仕組みなので、Web版だけ */
+.native-app #recoverGoogleButton, .native-app .invite-code-note, .native-app #inviteCodeInput { display: none !important; }
+.room-code-join { display: flex; gap: 8px; margin: 10px 0 14px; width: 100%; box-sizing: border-box; }
+.room-code-join input { flex: 1 1 auto; min-width: 0; width: auto; font-size: 16px; letter-spacing: .12em; box-sizing: border-box; }
+.room-code-join button { flex: 0 0 auto; white-space: nowrap; }
+.room-card .room-code { margin: 4px 0; font-size: 14px; }
+
+/* iPhone アプリ：通知の状態の文章は、いつも見せる（できない理由が分かるように） */
+html.native-app #notificationStatus { display: block !important; }
+.room-code-join input { border: 1px solid #d9dde5; border-radius: 10px; padding: 10px 12px; background: #fff; }
+.room-code-join button { border: none; background: #111; color: #fff; padding: 10px 15px; border-radius: 10px; font-weight: 700; }
+
+/* iPhone アプリの中：コインを賭けるゲーム（ダービー・スロット・宝くじ／番くじ）は出さない。App Store の年齢制限（疑似ギャンブルの有無）に、実際の内容を合わせるため。Web版は、そのまま */
+.native-app [data-view="derby"], .native-app [data-goto="derby"], .native-app #derbyView, .native-app #ywOpenSlot, .native-app #ywOpenLottery, .native-app .ev-gamble { display: none !important; }
+
+/* 大富豪：7渡し・10捨て・Qボンバーの選択パネル */
+.daifugo-pending {
+    margin: 8px 0;
+    padding: 10px 12px;
+    border: 2px solid #e0a800;
+    border-radius: 10px;
+    background: rgba(255, 214, 79, .18);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.daifugo-pending-title {
+    font-weight: 700;
+}
+
+.daifugo-pending-grid {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    gap: 6px;
+}
+
+
+/* ボタンを押した瞬間の動き（script.js が btn-pop を付ける。scale だけを動かすので、ほかの transform と重ならない） */
+.btn-pop { animation: btn-pop .2s ease-out; }
+.btn-pop-big { animation: btn-pop-big .32s cubic-bezier(.3, 1.6, .5, 1); }
+@keyframes btn-pop { 0% { scale: 1; } 35% { scale: .94; } 100% { scale: 1; } }
+@keyframes btn-pop-big { 0% { scale: 1; } 28% { scale: .92; } 62% { scale: 1.06; } 100% { scale: 1; } }
+@media (prefers-reduced-motion: reduce) { .btn-pop, .btn-pop-big { animation: none; } }

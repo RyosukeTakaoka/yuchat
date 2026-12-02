@@ -2,7 +2,7 @@
    実行：node --test "notify-worker/test/*.test.mjs" */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { KESHI_PARTS, KESHI_SLOTS, KESHI_DEFAULT_EQ, keshiStats, resetYuslotCacheForTest, handleYuslotAction } from "../worker.js";
+import { KESHI_BELT, KESHI_PRICE_CAP, KESHI_MUT, KESHI_MUT_RATES, keshiBeltItem, keshiBeltPoolPublic, KESHI_PARTS, KESHI_SLOTS, KESHI_DEFAULT_EQ, keshiStats, resetYuslotCacheForTest, handleYuslotAction } from "../worker.js";
 
 console.warn = () => {};
 
@@ -128,7 +128,7 @@ test("はじめて開く：初期の消しゴム（コインと表を返す）�
   assert.deepEqual(st.stats, { m: 50, s: 50, b: 50, z: 50, rating: 50 });
   assert.deepEqual(st.have, { body: ["plain"], edge: ["paper"], sole: ["bare"], weight: ["none"] });
   assert.equal(st.table.parts.body.length, 5); assert.equal(st.table.colors.length, 8);
-  assert.deepEqual(st.league, { entered: false, prizes: [3000, 2000, 600], sets: [[10, 30], [12, 40], [15, 0]], firstMs: Date.UTC(2026, 9, 25, 15, 0) });   // 第1回：2026-10-26（月）0:00 JST
+  assert.deepEqual(st.league, { entered: false, prizes: [6000, 4000, 2500, 1500, 800], sets: [[10, 30], [12, 40], [15, 0]], firstMs: Date.UTC(2026, 9, 25, 15, 0) });   // 第1回：2026-10-26（月）0:00 JST
   assert.equal(ctx.fs.plain("yuslotKeshi/id1"), null);
 });
 
@@ -226,8 +226,8 @@ test("付け替え：持っているパーツと、無料の初期パーツだ�
   assert.equal((await ctx.act(1, { action: "keshiEquip", eq: { body: "titan" } })).error, "not_owned", "持っていないパーツは付けられない");
   assert.equal((await ctx.act(1, { action: "keshiEquip", eq: { edge: "metal" } })).error, "not_owned");
   assert.equal((await ctx.act(1, { action: "keshiEquip", eq: { body: "nope" } })).error, "not_owned");
-  assert.equal((await ctx.act(1, { action: "keshiEquip", color: 12 })).error, "bad_request");
-  assert.equal((await ctx.act(1, { action: "keshiEquip", color: 8 })).error, "not_owned", "8〜11 は限定カラー。持っている人だけ");
+  assert.equal((await ctx.act(1, { action: "keshiEquip", color: 13 })).error, "bad_request");
+  assert.equal((await ctx.act(1, { action: "keshiEquip", color: 8 })).error, "not_owned", "8〜12 は限定カラー。持っている人だけ");
   assert.equal((await ctx.act(1, { action: "keshiEquip", color: -1 })).error, "bad_request");
   assert.equal(ctx.fs.plain("yuslotKeshi/id1").color, 5, "失敗した変更は保存されない");
   const other = await ctx.act(2, { action: "keshiState" });
@@ -250,7 +250,7 @@ test("画面用の強さの計算（yukeshi-core.js）は、サーバーの計�
     const eq = { body, edge, sole, weight };
     assert.deepEqual(keshiStatsView(table, eq), keshiStats(eq), JSON.stringify(eq)); n++;
   }
-  assert.equal(n, 6 ** 4, "限定パーツも含めた、全部の組み合わせ");
+  assert.equal(n, KESHI_SLOTS.reduce((a, slot) => a * KESHI_PARTS[slot].length, 1), "限定パーツも含めた、全部の組み合わせ");
 });
 
 /* ===== リーグ戦（エントリーだけ） ===== */
@@ -274,7 +274,7 @@ test("リーグ戦：エントリーしていない状態・まだ始まって�
   const ctx = setup({ now: JST(2026, 10, 22, 17) });
   const st = await ctx.act(1, { action: "keshiLeagueState" });
   assert.deepEqual([st.ok, st.entered, st.count, st.started], [true, false, 0, false]);
-  assert.deepEqual(st.prizes, [3000, 2000, 600]); assert.deepEqual(st.sets, [[10, 30], [12, 40], [15, 0]]);
+  assert.deepEqual(st.prizes, [6000, 4000, 2500, 1500, 800]); assert.deepEqual(st.sets, [[10, 30], [12, 40], [15, 0]]);
   assert.equal(st.week.startMs, JST(2026, 10, 26, 0));
   assert.equal(ctx.fs.plain("yuslotKeshi/_league"), null, "開くだけでは何も書かない");
   const closed = setup({ keshi: false });
@@ -377,4 +377,136 @@ test("最強決定戦の開催の状態（画面用 keshiLeaguePhase）：第1�
   p = keshiLeaguePhase(JST(2026, 10, 30, 15, 10), F); assert.deepEqual([p.phase, p.no, p.startMs], ["between", 2, JST(2026, 11, 2, 0)]);
   assert.equal(keshiLeagueTag(JST(2026, 10, 31, 12)), "次回 11/2（月）スタート");
   p = keshiLeaguePhase(JST(2026, 11, 2, 0), F); assert.deepEqual([p.phase, p.no], ["live", 2]);
+});
+
+/* ===== 🍣 パーツを探す（ベルトコンベア） ===== */
+test("ベルトコンベア：流れるパーツは、種と時刻で決まる（端末ごとに違う）。ほとんどはふつうで、ときどきレア。レアはここでしか買えない", async () => {
+  const counts = { N: 0, R: 0, SR: 0, UR: 0, LR: 0 };
+  for (let k = 1000; k < 301000; k++) {
+    const a = keshiBeltItem(12345, k), b = keshiBeltItem(12345, k);
+    assert.deepEqual(a, b, "同じ種・同じ時刻なら同じパーツ");
+    counts[a.rarity]++;
+    if (a.rarity === "N") assert.ok(a.part.price > 0 && !a.part.limited, "ふつうは、ショップにあるパーツ");
+    else assert.ok(a.part.limited && a.part.rare === a.rarity, "レアは、ベルトだけのパーツ");
+  }
+  assert.ok(counts.N > 285000 && counts.R > 5000 && counts.SR > 900 && counts.UR > 100 && counts.LR >= 2 && counts.LR < 50 && counts.LR < counts.UR && counts.UR < counts.SR && counts.SR < counts.R, JSON.stringify(counts));
+  let diff = 0; for (let k = 0; k < 200; k++) if (keshiBeltItem(1, k).part.id !== keshiBeltItem(2, k).part.id) diff++;
+  assert.ok(diff > 100, "種が違えば、流れるパーツも違う");
+  const ctx = setup({ coins: 100000 });
+  assert.equal((await ctx.act(1, { action: "keshiBuy", slot: "body", part: "meteor" })).error, "not_for_sale", "ショップでは買えない");
+});
+
+test("画面用のベルトの計算（yukeshi-core.js）は、サーバーの計算と、たくさんの種・時刻で同じ", async () => {
+  const { keshiBeltItemView } = await import("../../yukeshi-core.js");
+  const pool = keshiBeltPoolPublic();
+  for (const seed of [0, 1, -7, 123456789, -2147483648, 2147483647]) for (let k = 50000; k < 52000; k++) {
+    const s = keshiBeltItem(seed, k), v = keshiBeltItemView(pool, KESHI_BELT.rates, KESHI_BELT.tickMs, seed, k, KESHI_MUT_RATES, KESHI_MUT, KESHI_PRICE_CAP);
+    assert.deepEqual([v.tick, v.startMs, v.rarity, v.slot, v.mut, v.id, v.name, v.price, v.m, v.s, v.b, v.z], [s.tick, s.startMs, s.rarity, s.slot, s.mut, s.part.id, s.part.name, s.part.price, s.part.m, s.part.s, s.part.b, s.part.z], `${seed}:${k}`);
+  }
+});
+
+test("ベルトコンベア（ベータ版）：だれでも使える。流れているパーツだけ買えて、買っても付かない。ほかの人の種・流れ去ったものは買えない", async () => {
+  const ctx = setup({ coins: 100000 });
+  ctx.fs.put("users/admin", encF({ uid: ADMIN, name: "admin", coins: 100000 }));
+  const as = (body) => handleYuslotAction(ctx.deps, ADMIN, { username: "admin", ...body });
+  assert.equal((await ctx.act(1, { action: "keshiState" })).belt, true, "ベータ版：ふつうの人にも見える");
+  const u1 = await ctx.act(1, { action: "keshiBelt" });
+  assert.equal(u1.ok, true);
+  const belt = await as({ action: "keshiBelt" });
+  assert.equal(belt.ok, true); assert.ok(belt.token && Number.isInteger(belt.seed) && belt.pool.N.length > 10 && belt.pool.UR.length === 4 && belt.pool.LR.length === 4);
+  const now = ctx.state.now, B = KESHI_BELT;
+  const k0 = Math.floor((now - 2500) / B.tickMs);
+  let it = keshiBeltItem(belt.seed, k0);
+  assert.ok(it.startMs <= now && now < it.startMs + B.travelMs, "いま流れている");
+  assert.equal((await as({ action: "keshiBeltBuy", token: belt.token, tick: it.tick, slot: it.slot, part: "x" })).error, "bad_request", "違うパーツは買えない");
+  assert.equal((await as({ action: "keshiBeltBuy", token: belt.token + "x", tick: it.tick, slot: it.slot, part: it.part.id })).error, "bad_request", "種の署名が違う");
+  const other = keshiBeltItem(belt.seed + 1, k0);
+  if (other.part.id !== it.part.id || other.slot !== it.slot) assert.equal((await as({ action: "keshiBeltBuy", token: belt.token, tick: other.tick, slot: other.slot, part: other.part.id })).error, "bad_request", "ほかの種のパーツは買えない");
+  if (it.part.price === 0) it = keshiBeltItem(belt.seed, k0 + 1);
+  const r = await as({ action: "keshiBeltBuy", token: belt.token, tick: it.tick, slot: it.slot, part: it.part.id });
+  assert.equal(r.ok, true, JSON.stringify(r)); assert.equal(r.coins, 100000 - it.part.price);
+  assert.equal(r.eq[it.slot], KESHI_DEFAULT_EQ[it.slot], "買っただけでは付かない");
+  assert.ok(r.have[it.slot].includes(it.part.id));
+  assert.equal((await as({ action: "keshiBeltBuy", token: belt.token, tick: it.tick, slot: it.slot, part: it.part.id })).error, "already_owned");
+  const old = keshiBeltItem(belt.seed, Math.floor((now - B.travelMs - 20000) / B.tickMs));
+  assert.equal((await as({ action: "keshiBeltBuy", token: belt.token, tick: old.tick, slot: old.slot, part: old.part.id })).error, "gone", "流れ去った");
+  const fut = keshiBeltItem(belt.seed, Math.floor((now + 30000) / B.tickMs));
+  assert.equal((await as({ action: "keshiBeltBuy", token: belt.token, tick: fut.tick, slot: fut.slot, part: fut.part.id })).error, "gone", "まだ流れてきていない");
+  ctx.state.now = belt.expiresMs + 1000;
+  const late = keshiBeltItem(belt.seed, Math.floor(ctx.state.now / B.tickMs));
+  assert.equal((await as({ action: "keshiBeltBuy", token: belt.token, tick: late.tick, slot: late.slot, part: late.part.id })).error, "expired", "種の期限切れ");
+  const closed = setup({ keshi: false });
+  assert.equal((await closed.act(1, { action: "keshiBelt" })).error, "not_published", "消しバトが非公開のあいだは使えない");
+});
+
+test("ミューテーション：ベルトで、ときどき、ゴールド・ダイヤ・レインボーが流れる。強さと値段が大きく、買うと持ち物に入って付けられる", async () => {
+  const counts = { "": 0, g: 0, d: 0, r: 0 }; let sample = null;
+  for (let k = 1000; k < 201000; k++) { const it = keshiBeltItem(777, k); counts[it.mut]++; if (it.mut === "g" && it.part.m > 0 && !sample) sample = it; }
+  assert.ok(counts.g > 3200 && counts.g < 4800 && counts.d > 700 && counts.d < 1400 && counts.r > 120 && counts.r < 320, JSON.stringify(counts));
+  const base = KESHI_PARTS[sample.slot].find((p) => `${p.id}@g` === sample.part.id);
+  assert.equal(sample.part.price, Math.min(KESHI_PRICE_CAP, base.price * 2)); assert.equal(sample.part.m, Math.round(base.m * 1.25)); assert.ok(sample.part.name.startsWith("ゴールド"));
+  const ctx = setup({ coins: 10000000 });
+  ctx.fs.put("users/admin", encF({ uid: ADMIN, name: "admin", coins: 10000000 }));
+  const belt = await ctx.act(1, { action: "keshiBelt" });
+  const now = ctx.state.now, B = KESHI_BELT;
+  let it = null; for (let k = Math.floor((now - 8000) / B.tickMs); k <= Math.floor(now / B.tickMs) + 0; k++) { const x = keshiBeltItem(belt.seed, k); if (x.startMs <= now) it = x; }
+  /* 流れているパーツの中に、ミューテーションがなくても、そのままの id で買える。ここでは、ミューテーションの持ち物の扱いを直接確かめる */
+  const mutId = `${KESHI_PARTS.body.find((p) => p.id === "pro").id}@d`;
+  ctx.fs.put("yuslotKeshi/id1", encF({ owned: [`body:${mutId}`, "body:pro@x"], eq: {}, color: 0 }));
+  const st = await ctx.act(1, { action: "keshiState" });
+  assert.ok(st.have.body.includes(mutId), "持っているミューテーションが、一覧に出る");
+  assert.ok(!st.have.body.includes("pro@x"), "知らない印は、無視する");
+  assert.ok(st.table.parts.body.some((p) => p.id === mutId && p.m === Math.round(6 * 1.5)), "表に、強さつきで出る");
+  const eq = await ctx.act(1, { action: "keshiEquip", eq: { body: mutId } });
+  assert.equal(eq.eq.body, mutId); assert.equal(eq.stats.m, keshiStats({ ...KESHI_DEFAULT_EQ, body: mutId }).m);
+  assert.ok(eq.stats.m > keshiStats({ ...KESHI_DEFAULT_EQ, body: "pro" }).m, "ダイヤの方が強い");
+  assert.equal((await ctx.act(1, { action: "keshiBuyMany", items: [{ slot: "body", part: "titan@g" }] })).error, "not_owned", "持っていないミューテーションは、ショップでは買えない");
+  assert.equal((await ctx.act(1, { action: "keshiBuy", slot: "body", part: "pro@g" })).error, "bad_request", "ショップでは買えない");
+});
+
+test("ミューテーションを買う：値段が高く、持ち物には、印つきの id で入る。強さも上がる", async () => {
+  const ctx = setup({ coins: 10000000 });
+  const belt0 = await ctx.act(1, { action: "keshiBelt" });
+  let k = Math.floor(ctx.state.now / KESHI_BELT.tickMs), it;
+  for (;; k++) { it = keshiBeltItem(belt0.seed, k); if (it.mut && it.part.price > 0) break; }
+  ctx.state.now = it.startMs + 1000;
+  const belt = await ctx.act(1, { action: "keshiBelt" });
+  assert.equal(belt.seed, belt0.seed, "テストでは、種が同じ");
+  const r = await ctx.act(1, { action: "keshiBeltBuy", token: belt.token, tick: it.tick, slot: it.slot, part: it.part.id });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.coins, 10000000 - it.part.price);
+  assert.ok(it.part.price >= 2 * KESHI_PARTS[it.slot].find((p) => it.part.id.startsWith(p.id + "@")).price);
+  assert.ok(r.have[it.slot].includes(it.part.id));
+  assert.ok(ctx.fs.plain("yuslotKeshi/id1").owned.includes(`${it.slot}:${it.part.id}`));
+  assert.ok(r.table.parts[it.slot].some((p) => p.id === it.part.id && p.m === it.part.m));
+  const wrong = await ctx.act(1, { action: "keshiBeltBuy", token: belt.token, tick: it.tick, slot: it.slot, part: it.part.id.replace(/@.$/, "") });
+  assert.equal(wrong.error, "bad_request", "印を外して買うことはできない");
+});
+
+test("消しゴムの名前：10文字まで。つけた名前は残り、空にすると消える。使えない言葉・長すぎる名前は断る", async () => {
+  const ctx = setup({ coins: 1000 });
+  assert.equal((await ctx.act(1, { action: "keshiState" })).name, "", "はじめは名前なし");
+  const r = await ctx.act(1, { action: "keshiName", name: "  ゆうたの相棒  " });
+  assert.equal(r.ok, true); assert.equal(r.name, "ゆうたの相棒"); assert.equal(r.saved, true);
+  assert.equal((await ctx.act(1, { action: "keshiState" })).name, "ゆうたの相棒", "保存されている");
+  assert.equal(ctx.fs.plain("yuslotKeshi/id1").name, "ゆうたの相棒");
+  assert.equal((await ctx.act(1, { action: "keshiName", name: "あいうえおかきくけこ" })).name, "あいうえおかきくけこ", "ちょうど10文字");
+  assert.equal((await ctx.act(1, { action: "keshiName", name: "あいうえおかきくけこさ" })).error, "bad_request", "11文字は断る");
+  assert.equal((await ctx.act(1, { action: "keshiName", name: "死ね" })).error, "ng_word", "使えない言葉");
+  assert.equal((await ctx.act(1, { action: "keshiName", name: 123 })).error, "bad_request");
+  assert.equal((await ctx.act(1, { action: "keshiName", name: "" })).name, "", "空にすると名前なし");
+  /* 名前をつけても、買ったパーツ・付けているパーツは変わらず、買ったあとも名前は残る */
+  await ctx.act(1, { action: "keshiName", name: "ピカ丸" });
+  const b = await ctx.act(1, { action: "keshiBuy", slot: "body", part: "pro" });
+  assert.equal(b.ok, true); assert.equal(b.name, "ピカ丸"); assert.deepEqual(ctx.fs.plain("yuslotKeshi/id1").owned, ["body:pro"]);
+  const closed = setup({ keshi: false });
+  assert.equal((await closed.act(1, { action: "keshiName", name: "x" })).error, "not_published");
+});
+
+test("ベルトコンベア：どのパーツも、値段は 20,000 コインまで（ミューテーション付きも）", () => {
+  for (const slot of KESHI_SLOTS) KESHI_PARTS[slot].filter((p) => p.rare).forEach((p) => assert.ok(p.price <= KESHI_PRICE_CAP, `${p.id} ${p.price}`));
+  let max = 0, capped = 0;
+  for (let k = 1000; k < 121000; k++) { const it = keshiBeltItem(31337, k); max = Math.max(max, it.part.price); if (it.mut && it.part.price === KESHI_PRICE_CAP) capped++; }
+  assert.equal(max, KESHI_PRICE_CAP, "いちばん高いものが、ちょうど上限");
+  assert.ok(capped > 0, "ミューテーションで上限をこえるものは、上限に止まる");
 });

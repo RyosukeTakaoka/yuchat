@@ -85,14 +85,14 @@ const matchesOf = (p) => Object.values(p).map((v) => v.m.filter((x) => x !== "-"
 
 test("1本の勝つ確率と3本勝負：総合力が同じなら五分五分、差が大きいほど強い側が勝つ。でも毎回は勝てない", () => {
   assert.equal(keshiBoutWinProb(50, 50), 0.5);
-  assert.ok(Math.abs(keshiBoutWinProb(62, 50) - 0.73) < 0.01 && Math.abs(keshiBoutWinProb(80, 50) - 0.924) < 0.01);
-  assert.ok(keshiBoutWinProb(50, 62) < 0.3);
+  assert.ok(Math.abs(keshiBoutWinProb(62, 50) - 0.661) < 0.01 && Math.abs(keshiBoutWinProb(80, 50) - 0.841) < 0.01);
+  assert.ok(keshiBoutWinProb(50, 62) < 0.35);
   const rnd = rngOf(11); let even = 0, strong = 0, mid = 0;
   const N = 6000;
   for (let i = 0; i < N; i++) { const a = keshiMatchSim(rnd, 50, 50); assert.ok((a.a === 2) !== (a.b === 2) && a.a <= 2 && a.b <= 2); if (a.a > a.b) even++; if (keshiMatchSim(rnd, 80, 50).a === 2) strong++; if (keshiMatchSim(rnd, 60, 50).a === 2) mid++; }
   assert.ok(Math.abs(even / N - 0.5) < 0.03, "同じ強さ");
-  assert.ok(strong / N > 0.95 && strong / N < 0.995, `差30：${strong / N}`);
-  assert.ok(mid / N > 0.6 && mid / N < 0.8, `差10：${mid / N}`);
+  assert.ok(strong / N > 0.9 && strong / N < 0.96, `差30：${strong / N}`);
+  assert.ok(mid / N > 0.58 && mid / N < 0.75, `差10：${mid / N}`);
 });
 
 test("1セット：全員が5試合。勝ち数の合計＝負け数の合計。同じ週・同じセットなら、何回やっても同じ結果", () => {
@@ -213,7 +213,7 @@ test("画面用のデータ：自分の順位・日ごとの勝敗と順位・�
   assert.equal(out.me, null); assert.equal(out.total, 0);
 });
 
-test("金曜 15:10 の結果発表：上位3名に 3000・2000・600 コイン。二重には払わない。お知らせ・通知は出さない。次の週の画面に先週の結果が出る", async () => {
+test("金曜 15:10 の結果発表：上位5名に 6000・4000・2500・1500・800 コイン。二重には払わない。お知らせ・通知は出さない。次の週の画面に先週の結果が出る", async () => {
   const ctx = setup({ users: 6 });
   for (const t of [[26], [27], [28], [29], [30]].flatMap(([d]) => [[d, 10, 30], [d, 12, 40], [d, 15, 0]])) await ctx.tick(JST(2026, 10, ...t));
   assert.equal(ctx.wk().setsDone, 15);
@@ -221,48 +221,53 @@ test("金曜 15:10 の結果発表：上位3名に 3000・2000・600 コイン�
   const before = [0, 1, 2, 3, 4, 5].map((i) => ctx.coinsOf(i));
   await ctx.tick(JST(2026, 10, 30, 15, 10));
   const wk = ctx.wk();
-  assert.equal(wk.settled, true); assert.equal(wk.top.length, 3);
-  assert.deepEqual(wk.top.map((t) => [t.rank, t.prize, t.paid]), [[1, 3000, true], [2, 2000, true], [3, 600, true]]);
+  assert.equal(wk.settled, true); assert.equal(wk.top.length, 5);
+  assert.deepEqual(wk.top.map((t) => [t.rank, t.prize, t.paid]), [[1, 6000, true], [2, 4000, true], [3, 2500, true], [4, 1500, true], [5, 800, true]]);
   const gained = [0, 1, 2, 3, 4, 5].map((i) => ctx.coinsOf(i) - before[i]);
   wk.top.forEach((t) => assert.equal(gained[Number(t.uid.slice(2))], t.prize));
-  assert.equal(gained.reduce((a, b) => a + b, 0), 5600, "4位以下には渡さない");
+  assert.equal(gained.reduce((a, b) => a + b, 0), 14800, "6位以下には渡さない");
   const rows = Object.entries(wk.p).map(([uid, v]) => ({ uid, ...v })).sort((a, b) => b.w - a.w || a.l - b.l || b.r - a.r || (a.n < b.n ? -1 : 1));
-  assert.deepEqual(wk.top.map((t) => t.uid), rows.slice(0, 3).map((r) => r.uid), "勝ち数の多い順");
+  assert.deepEqual(wk.top.map((t) => t.uid), rows.slice(0, 5).map((r) => r.uid), "勝ち数の多い順");
   assert.ok(wk.top[0].w >= wk.top[1].w && wk.top[1].w >= wk.top[2].w);
   // 二重払いなし
   resetKeshiLeagueTickForTest();
   await ctx.tick(JST(2026, 10, 30, 15, 12)); await ctx.act(0, { action: "keshiLeagueState" });
-  assert.equal([0, 1, 2, 3, 4, 5].map((i) => ctx.coinsOf(i) - before[i]).reduce((a, b) => a + b, 0), 5600);
+  assert.equal([0, 1, 2, 3, 4, 5].map((i) => ctx.coinsOf(i) - before[i]).reduce((a, b) => a + b, 0), 14800);
   assert.ok([...ctx.fs.docs.keys()].every((p) => !p.startsWith("announcements/") && !p.startsWith("notificationLogs/")), "お知らせ・通知は出さない");
   // 次の週の画面に、先週の結果（自分が入賞したかも）
   const winnerIdx = Number(wk.top[0].uid.slice(2));
   ctx.state.now = JST(2026, 10, 31, 12);
   const st = await ctx.act(winnerIdx, { action: "keshiLeagueState" });
   assert.equal(st.week.startMs, JST(2026, 11, 2, 0)); assert.equal(st.week.no, 2); assert.equal(st.started, false); assert.equal(st.me, null, "新しい週は、まだ戦績なし");
-  assert.equal(st.last.top.length, 3); assert.equal(st.last.top[0].mine, true); assert.equal(st.last.me.rank, 1);
+  assert.equal(st.last.top.length, 5); assert.equal(st.last.top[0].mine, true); assert.equal(st.last.me.rank, 1);
 });
 
 test("金曜の cron が動かなくても、あとで画面を開いた人が、残りのセットも発表も追いつかせる", async () => {
   const ctx = setup({ users: 4 });
   ctx.state.now = JST(2026, 10, 31, 9, 0);
   await ctx.act(0, { action: "keshiLeagueState" });
-  assert.equal(ctx.wk().setsDone, 15); assert.equal(ctx.wk().settled, true); assert.equal(ctx.wk().top.length, 3);
-  assert.equal([0, 1, 2, 3].map((i) => ctx.coinsOf(i) - 1000).reduce((a, b) => a + b, 0), 5600);
+  assert.equal(ctx.wk().setsDone, 15); assert.equal(ctx.wk().settled, true); assert.equal(ctx.wk().top.length, 4, "4人しかいなければ、4位まで");
+  assert.equal([0, 1, 2, 3].map((i) => ctx.coinsOf(i) - 1000).reduce((a, b) => a + b, 0), 14000, "6000+4000+2500+1500");
 });
 
-test("エントリー：途中から入った人は、いまのセットから参加。やめた人は次のセットから抜ける（戦績は残る）", async () => {
+test("エントリー：対戦表は前のセットが終わったときに決まる。そのあとに入った人は、その次のセットから参加。やめた人も、決まったセットまでは出る（戦績は残る）", async () => {
   const ctx = setup({ users: 6, entered: 4 });
   await ctx.tick(JST(2026, 10, 26, 10, 30));
   assert.deepEqual(Object.keys(ctx.wk().p).sort(), ["id0", "id1", "id2", "id3"]);
+  assert.deepEqual(Object.keys(ctx.wk().nx.s).sort(), ["id0", "id1", "id2", "id3"], "次のセットの対戦表（12:40 の分）は、もう決まっている");
   await ctx.act(4, { action: "keshiLeagueEntry", enter: true });
   await ctx.act(0, { action: "keshiLeagueEntry", enter: false });
   await ctx.tick(JST(2026, 10, 26, 12, 40));
-  const p = ctx.wk().p;
-  assert.deepEqual(Object.keys(p).sort(), ["id0", "id1", "id2", "id3", "id4"]);
-  assert.equal(p.id4.w + p.id4.l > 0, true); assert.equal(p.id4.d[0] + p.id4.d[1], 5, "入ってからの1セットだけ");
-  assert.equal(p.id0.w + p.id0.l, 5, "やめたあとの試合はしない（最初のセットの分だけ）");
+  let p = ctx.wk().p;
+  assert.deepEqual(Object.keys(p).sort(), ["id0", "id1", "id2", "id3"], "決まったあとに入った id4 は、まだ出ない");
+  assert.equal(p.id0.w + p.id0.l, 10, "やめた id0 も、決まっていた12:40のセットまでは出る");
+  assert.deepEqual(Object.keys(ctx.wk().nx.s).sort(), ["id1", "id2", "id3", "id4"], "次の15:00の表には、id4 が入り、id0 は抜ける");
+  await ctx.tick(JST(2026, 10, 26, 15, 0));
+  p = ctx.wk().p;
+  assert.equal(p.id4.w + p.id4.l, 5); assert.equal(p.id4.d[0] + p.id4.d[1], 5, "入ってから2つ目のセットから");
+  assert.equal(p.id0.w + p.id0.l, 10, "やめたあとの試合はしない");
   const out = await ctx.act(0, { action: "keshiLeagueState" });
-  assert.equal(out.entered, false); assert.equal(out.me.w + out.me.l, 5, "やめても、これまでの戦績は見られる");
+  assert.equal(out.entered, false); assert.equal(out.me.w + out.me.l, 10, "やめても、これまでの戦績は見られる");
 });
 
 test("週の途中で最初のエントリーがあった場合：入った時刻より前のセットには参加しない。次のセットから戦う", async () => {
@@ -287,4 +292,64 @@ test("消しゴムが強いほど、リーグでも有利（パーツを買っ�
   const total = { w: 0 };
   for (let k = 0; k < 6; k++) { const p = {}; for (let s = 0; s < 40; s++) keshiLeagueSimulateSet(p, [{ uid: "a", n: "a", r: ctx.wk().p.id0.r }, { uid: "b", n: "b", r: 50 }], `x${k}`, s); total.w += p.a.w; }
   assert.ok(total.w / (6 * 40 * 5) > 0.75, `強い消しゴムの勝率：${total.w / (6 * 40 * 5)}`);
+});
+
+test("次の試合：前のセットが終わると、次のセットの5試合の相手・順位・消しゴムが見える。実際の試合の相手と同じ", async () => {
+  const ctx = setup({ users: 8, entered: 8 });
+  await ctx.tick(JST(2026, 10, 26, 10, 30));
+  const views = [];
+  for (let i = 0; i < 8; i++) views.push(await ctx.act(i, { action: "keshiLeagueState" }));
+  views.forEach((v, i) => {
+    const nx = v.next;
+    assert.equal(nx.fixed, true); assert.equal(nx.entered, true); assert.equal(nx.k, 1); assert.equal(nx.startMs, JST(2026, 10, 26, 12, 40));
+    assert.equal(nx.rounds.length, 5);
+    assert.equal(new Set(nx.rounds.map((r) => r.name)).size, 5, "8人なら、5試合とも別の相手");
+    nx.rounds.forEach((r) => { assert.ok(r.name && r.name !== `u${i}`); assert.equal(typeof r.stats.rating, "number"); assert.ok(r.eq && r.eq.body); assert.ok(r.rank >= 1 && r.rank <= 8); });
+    assert.equal(typeof nx.mine.stats.rating, "number");
+  });
+  const plan = views.map((v) => v.next.rounds.map((r) => r.name));
+  views.forEach((v, i) => v.next.rounds.forEach((r, k) => assert.equal(plan[Number(r.name.slice(1))][k], `u${i}`, "相手から見ても、同じ試合")));
+  await ctx.tick(JST(2026, 10, 26, 12, 40));
+  const p = ctx.wk().p;
+  for (let i = 0; i < 8; i++) assert.deepEqual(p[`id${i}`].m.map((x) => x.split("|")[2]), plan[i], `u${i} の相手は、見せたとおり`);
+  const after = await ctx.act(0, { action: "keshiLeagueState" });
+  assert.equal(after.next.k, 2); assert.equal(after.next.startMs, JST(2026, 10, 26, 15, 0));
+});
+
+test("次の試合：人数が奇数なら休みの試合が出る。エントリーしていない人・最初のセットの前は、相手の表がない", async () => {
+  const ctx = setup({ users: 6, entered: 5, now: JST(2026, 10, 26, 9, 0) });
+  const before = await ctx.act(0, { action: "keshiLeagueState" });
+  assert.equal(before.next, null, "最初のセットの前は、表がまだない（試合の書類もない）");
+  await ctx.tick(JST(2026, 10, 26, 10, 30));
+  const v = await ctx.act(0, { action: "keshiLeagueState" });
+  assert.equal(v.next.rounds.filter((r) => r.rest).length, 1);
+  assert.equal(v.next.rounds.filter((r) => !r.rest).length, 4);
+  assert.equal((await ctx.act(5, { action: "keshiLeagueState" })).next, null, "エントリーしていない人には出さない");
+});
+
+test("ランキング：20人より多くても、全員ぶんを返す", async () => {
+  const ctx = setup({ users: 30, entered: 30 });
+  await ctx.tick(JST(2026, 10, 26, 10, 30));
+  const v = await ctx.act(0, { action: "keshiLeagueState" });
+  assert.equal(v.total, 30); assert.equal(v.top.length, 30);
+  assert.deepEqual(v.top.map((t) => t.rank), Array.from({ length: 30 }, (_, i) => i + 1));
+});
+
+test("次の試合：対戦表が無いまま終わったセット（この機能より前のセット）のあとでも、画面を開くと次のセットの表を作って保存する。何回開いても作り直さない", async () => {
+  const ctx = setup({ users: 8, entered: 8 });
+  await ctx.tick(JST(2026, 10, 26, 10, 30));
+  const doc = ctx.wk();
+  ctx.fs.put("yuslotKeshiLeague/2026-10-26", encF({ weekStart: doc.weekStart, setsDone: doc.setsDone, p: doc.p }));   // nx の無い書類（以前の形）
+  assert.equal(ctx.wk().nx, undefined);
+  const v = await ctx.act(0, { action: "keshiLeagueState" });
+  assert.equal(v.next.fixed, true); assert.equal(v.next.rounds.length, 5); assert.equal(v.next.k, 1);
+  const saved = ctx.wk().nx;
+  assert.equal(saved.k, 1);
+  const before = ctx.fs.counts.query;
+  const again = await ctx.act(1, { action: "keshiLeagueState" });
+  assert.deepEqual(ctx.wk().nx, saved, "作り直さない");
+  assert.equal(again.next.fixed, true);
+  assert.equal(ctx.fs.counts.query, before, "表があれば、参加者の一覧は読まない");
+  await ctx.tick(JST(2026, 10, 26, 12, 40));
+  assert.deepEqual(ctx.wk().p.id0.m.map((x) => x.split("|")[2]), v.next.rounds.map((r) => r.name), "見せた相手と実際の相手が同じ");
 });

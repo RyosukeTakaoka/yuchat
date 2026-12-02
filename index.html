@@ -6,10 +6,13 @@
 
     <meta
         name="viewport"
-        content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+        content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
     >
 
     <title>web</title>
+
+    <!-- アプリ版（Capacitor）か、確認用の ?app=1 のときだけ、アプリ用の見た目の目印を付ける（Web版は何も変わらない） -->
+    <script>try{var q=new URLSearchParams(location.search);if(q.get("app")==="1")sessionStorage.setItem("yuApp","1");if((window.Capacitor&&window.Capacitor.isNativePlatform&&window.Capacitor.isNativePlatform())||sessionStorage.getItem("yuApp")==="1"||localStorage.getItem("yuLayout")==="app")document.documentElement.classList.add("app-mode");}catch(e){}</script>
 
     <meta
         name="theme-color"
@@ -21,6 +24,24 @@
         content="友達とつながるチャットアプリ ゆうChat"
     >
 
+    <script>
+        /* 画面の拡大・縮小（ピンチ・ダブルタップ）はしない */
+        ["gesturestart", "gesturechange", "gestureend"].forEach(function (t) { document.addEventListener(t, function (e) { e.preventDefault(); }); });
+    </script>
+<!--#if WEB-->
+    <script>
+        /* iPhone アプリ（Web版を包んだもの）の目印。Google ログインは、アプリの中では使えない（Google が断る）ので隠す */
+        if (/YuChatApp/.test(navigator.userAgent)) document.documentElement.classList.add("native-app");
+    </script>
+    <script>
+        /* iPhone アプリ：Web版のページを外から読み込んでいるので、通知などの部品を呼ぶための Capacitor の本体（@capacitor/core 6.2.0）を、ここで読み込む */
+        if (document.documentElement.classList.contains("native-app")) document.write('<script src="./vendor/capacitor.js"><\/script>');
+    </script>
+<!--#else-->
+<!--@     <script>document.documentElement.classList.add("native-app");</script> @-->
+<!--@     <script src="./vendor/capacitor.js"></script> @-->
+<!--#endif-->
+
     <link
         rel="manifest"
         href="./manifest.json"
@@ -28,12 +49,20 @@
 
     <link
         rel="stylesheet"
-        href="./style.css?v=20261026-yacht9"
+        href="./style.css?v=20261202-app3"
     >
+
+    <!-- 起動を早くするため、アプリ本体の読み込みと並べて Firebase の部品と接続先を先に準備する -->
+    <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
+    <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin>
+    <link rel="preconnect" href="https://identitytoolkit.googleapis.com" crossorigin>
+    <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/12.19.0/firebase-app.js">
+    <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore.js">
+    <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/12.19.0/firebase-auth.js">
 </head>
 
 
-<body>
+<body data-view="chat">
 
 
 <!-- ==================================================
@@ -120,12 +149,14 @@
         </p>
 
 
+<!--#if WEB-->
         <button
             id="googleLoginButton"
             class="primary"
         >
             🔵 Googleでログイン
         </button>
+<!--#endif-->
 
 
         <button
@@ -271,6 +302,19 @@
             placeholder="名前を入力"
             autocomplete="off"
         >
+<!--#if WEB-->
+        <p class="invite-code-note">
+            新しく始めるには、友達からもらった招待コードが必要です
+        </p>
+        <input
+            id="inviteCodeInput"
+            type="text"
+            maxlength="8"
+            placeholder="招待コード（8文字）"
+            autocomplete="off"
+            autocapitalize="characters"
+        >
+<!--#endif-->
 
 
         <button
@@ -330,12 +374,14 @@
 
         <div id="recoverAuthStep">
 
+<!--#if WEB-->
             <button
                 id="recoverGoogleButton"
                 class="primary"
             >
                 🔵 Googleでログイン
             </button>
+<!--#endif-->
 
             <button
                 id="recoverGuestButton"
@@ -408,6 +454,9 @@
     ================================================== -->
 
     <header class="header">
+
+        <!-- アプリ版（スマホ）：いまの画面の名前 -->
+        <div id="appHeaderTitle" class="app-only app-header-title">チャット</div>
 
 
         <!-- プロフィール -->
@@ -485,6 +534,13 @@
             </button>
 
 
+            <!-- アプリ版（スマホ）：友達追加・グループ作成をまとめた「＋」 -->
+            <button id="appPlusButton" class="app-only icon-btn app-plus-button" type="button" aria-label="新しく追加">＋</button>
+            <div id="appPlusMenu" class="app-plus-menu hidden">
+                <button id="appPlusFriend" type="button">🙋 友達を追加</button>
+                <button id="appPlusGroup" type="button">👥 グループを作る</button>
+            </div>
+
             <!-- 友達に紹介（赤いボタン。端末の共有画面でゆうChatのリンクを送る） -->
 
             <button
@@ -559,6 +615,18 @@
 
 
         <button
+            data-view="play"
+            class="app-only"
+            type="button"
+        >
+            🎮
+            <span>
+                あそぶ
+            </span>
+        </button>
+
+<!--#if WEB-->
+        <button
             data-view="derby"
             type="button"
         >
@@ -567,6 +635,7 @@
                 ダービー
             </span>
         </button>
+<!--#endif-->
 
 
         <button
@@ -624,6 +693,21 @@
         </button>
 
 
+        <!-- 📸 YuSnap（内部の名前は yureal） -->
+        <button
+            id="yurealTabButton"
+            class="hidden"
+            data-view="yureal"
+            type="button"
+        >
+            📸
+            <span>
+                YuSnap β
+            </span>
+        </button>
+
+
+<!--#if WEB-->
         <!-- 管理者だけに表示（👤 ユーザー管理） -->
         <button
             id="userManageTabButton"
@@ -637,6 +721,7 @@
                 <span class="tab-label-long">ユーザー管理</span><span class="tab-label-short">管理</span>
             </span>
         </button>
+<!--#endif-->
 
     </nav>
 
@@ -701,6 +786,9 @@
             </div>
 
 
+            <!-- 👥 友達申請（来た申請の承認・断る／送った申請の取り消し）。申請がないときは隠れている -->
+            <div id="friendRequestsBox" class="friend-req-box hidden"></div>
+
             <div
                 id="friendsList"
                 class="chips"
@@ -741,13 +829,16 @@
             >
 
 
-                <!-- チャットヘッダー -->
+                <!-- チャットヘッダー（アプリ版のスマホでは、左に「戻る」を出す） -->
 
-                <div
-                    id="chatHeader"
-                    class="chat-header"
-                >
-                    相手を選択してください
+                <div class="chat-top">
+                    <button id="chatBackButton" class="chat-back" type="button" aria-label="会話の一覧にもどる">‹</button>
+                    <div
+                        id="chatHeader"
+                        class="chat-header"
+                    >
+                        相手を選択してください
+                    </div>
                 </div>
 
 
@@ -872,6 +963,40 @@
 
 
 
+            <!-- ==================================================
+                 あそぶ（アプリ版のスマホだけ。ゆうワールド・ゆう経済の入口）
+            ================================================== -->
+            <section
+                id="playView"
+                class="view hidden"
+            >
+                <div class="play-grid">
+<!--#if WEB-->
+                    <button type="button" class="play-tile" data-goto="derby"><i>🏇</i><b>ゆうダービー</b><span>毎日 11:30・15:02</span></button>
+                    <button type="button" class="play-tile" data-goto="yuworld"><i>🎡</i><b>ゆうワールド</b><span>スロ・宝くじ・ゲーム</span></button>
+<!--#else-->
+<!--@                     <button type="button" class="play-tile" data-goto="yuworld"><i>🎡</i><b>ゆうワールド</b><span>ゲーム・消しバト</span></button> @-->
+<!--#endif-->
+                    <button type="button" class="play-tile" data-goto="yuworld" data-game-open="keshi"><i>🥊</i><b>消しバト</b><span>最強決定戦</span></button>
+                    <button type="button" class="play-tile" data-goto="economy"><i>💰</i><b>ゆう経済</b><span>預金・株・送金</span></button>
+                </div>
+                <!-- iPad（アプリ版のレイアウト）だけ：今日の予定 -->
+                <aside class="play-side" aria-label="今日の予定">
+                    <h4>今日の予定</h4>
+                    <div class="play-ev"><b>9:15</b><span>ゆう基金を配る<small>総資産の少ない人から順に</small></span></div>
+<!--#if WEB-->
+                    <div class="play-ev ev-gamble"><b>11:30</b><span>ゆうダービー<small>精算は、その数分後</small></span></div>
+<!--#endif-->
+                    <div class="play-ev"><b>13:00</b><span>株価・利息の更新</span></div>
+                    <div class="play-ev"><b>15:00</b><span>消しバト リーグ戦<small>平日 10:30・12:40・15:00</small></span></div>
+<!--#if WEB-->
+                    <div class="play-ev ev-gamble"><b>15:02</b><span>ゆうダービー</span></div>
+                    <div class="play-ev ev-gamble"><b>金 14:30</b><span>宝くじの抽選<small>毎週金曜</small></span></div>
+<!--#endif-->
+                </aside>
+            </section>
+
+<!--#if WEB-->
             <!-- ==================================================
                  ゆうダービー
             ================================================== -->
@@ -1154,16 +1279,26 @@
                 </div>
 
             </section>
+<!--#endif-->
 
-
-
-            <!-- 🎡 ゆうワールド（ゆうスロなどのお店）。中身は yuworld.js が描く -->
+            <!-- 🎡 ゆうワールド（お店の一覧）。中身は yuworld.js が描く -->
 
             <section
                 id="yuworldView"
                 class="view hidden"
             >
                 <div id="yuworldRoot" class="yuworld-root"></div>
+            </section>
+
+
+
+            <!-- 📸 YuSnap。中身は yureal.js が描く -->
+
+            <section
+                id="yurealView"
+                class="view hidden"
+            >
+                <div id="yurealRoot"></div>
             </section>
 
 
@@ -1245,6 +1380,12 @@
 
                     </div>
 
+                    <!-- 友達から聞いた5桁の「ルーム番号」で、ルームに入る（見出しの列の外に置く） -->
+                    <div class="room-code-join">
+                        <input id="roomCodeInput" type="text" inputmode="numeric" maxlength="5" placeholder="ルーム番号（5桁）" autocomplete="off">
+                        <button id="joinByCodeButton" type="button">番号で参加</button>
+                    </div>
+
 
 
                     <!-- ゲーム種類 -->
@@ -1294,6 +1435,14 @@
                             type="button"
                         >
                             🥊 消しバト
+                        </button>
+
+                        <button
+                            class="game-type"
+                            data-game="billiards"
+                            type="button"
+                        >
+                            🎱 ビリヤード
                         </button>
 
                     </div>
@@ -1353,6 +1502,7 @@
                         </div>
                     </div>
 
+<!--#if WEB-->
                     <!-- 管理者だけに表示（お知らせ管理） -->
                     <div
                         id="announcementAdminPanel"
@@ -1379,6 +1529,9 @@
                             <div class="admin-form-buttons">
                                 <button id="announcementSubmitButton" type="submit">お知らせを公開する</button>
                                 <button id="announcementEditCancelButton" class="hidden secondary" type="button">編集をやめる</button>
+<!--#if WEB-->
+                                <button id="announcementTagButton" class="secondary" type="button">賭けのお知らせを「サイトだけ」にする</button>
+<!--#endif-->
                             </div>
                         </form>
 
@@ -1390,6 +1543,7 @@
                             class="admin-list"
                         ></div>
                     </div>
+<!--#endif-->
 
                     <div
                         id="announcementsList"
@@ -1402,6 +1556,7 @@
 
 
 
+<!--#if WEB-->
             <!-- ==================================================
                  👤 ユーザー管理（管理者だけ。一覧・詳細は script.js が描く）
             ================================================== -->
@@ -1434,8 +1589,10 @@
                         </select>
                     </div>
 
+<!--#if WEB-->
                     <!-- 🌈 確変台の当選者（管理者だけ）。yukakuwinners.js が描く -->
                     <div id="userManageKaku" class="um-section"></div>
+<!--#endif-->
 
                     <!-- 📊 経済の状態（インフレの目安）。yueconomy-admin.js が描く（管理者だけ） -->
                     <div id="userManageEconomy" class="um-section"></div>
@@ -1464,6 +1621,7 @@
                 </div>
 
             </section>
+<!--#endif-->
 
 
 
@@ -1482,6 +1640,39 @@
                     <h2>
                         👤 マイページ
                     </h2>
+
+                    <!-- あなたのゆうID：名前が同じ人がいても、友達申請はこのIDで送れる -->
+                    <div class="panel" style="margin-bottom:10px">
+                        <b>🆔 あなたのゆうID</b>
+                        <div><code id="myYuId" style="font-size:1.4em;letter-spacing:.12em">…</code> <button type="button" id="copyYuId">コピー</button></div>
+                        <small>友達にこのIDを教えると、友達申請してもらえます。</small>
+                    </div>
+
+                    <!-- ⭐ サポーター（有料プラン）の案内・設定への入口。Web版にも出す -->
+<!--#if WEB-->
+                    <div id="supporterCard" class="supporter-card"></div>
+<!--#endif-->
+
+                    <!-- アプリ版（スマホ）：ヘッダーから移したプロフィールと操作 -->
+                    <div class="app-only app-account">
+                        <div class="app-profile">
+                            <span class="app-profile-avatar"><img id="appProfileImage" class="hidden" alt="プロフィール画像"><span id="appProfilePlaceholder">👤</span></span>
+                            <div><b id="appProfileName"></b><span>🪙 <span id="appProfileCoin">0</span> コイン</span></div>
+                        </div>
+                        <button type="button" class="app-invite" data-proxy="inviteButton">📨 友達にゆうChatを紹介</button>
+                        <div class="app-section">設定</div>
+                        <div class="app-menu">
+                            <button type="button" data-proxy="changeNameButton"><span>名前を変える</span><span>›</span></button>
+                            <button type="button" data-proxy="profileImageInput"><span>プロフィール画像を変える</span><span>›</span></button>
+                        </div>
+                    </div>
+                    <div id="appAccountBottom" class="app-only app-account app-account-bottom">
+                        <div class="app-section">アカウント</div>
+                        <div class="app-menu">
+                            <button type="button" class="app-logout" data-proxy="logoutButton"><span>ログアウト</span><span>›</span></button>
+                            <button type="button" class="app-logout" data-proxy="deleteAccountButton"><span>アカウントを削除</span><span>›</span></button>
+                        </div>
+                    </div>
 
 
 
@@ -1594,6 +1785,13 @@
                         class="history"
                     ></div>
 
+                    <!-- アカウントの削除（本人。App Store の審査でも必要） -->
+                    <div class="account-delete-area">
+                        <div class="blocked-box"><h3>🚫 ブロックした人</h3><div id="blockedList"></div></div>
+                        <p class="legal-links"><a href="./terms.html" target="_blank" rel="noopener">利用規約</a>　<a href="./privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a></p>
+                        <button id="deleteAccountButton" class="account-delete-link" type="button">アカウントを削除する</button>
+                    </div>
+
                 </div>
 
             </section>
@@ -1626,8 +1824,10 @@
      OFF のとき（とテスト環境）は、data-app-src のアプリ本体を読み込む -->
 <script
     src="./maintenance.js?v=20261009-maint-quota"
-    data-app-src="./script.js?v=20261026-yacht9"
+    data-app-src="./script.js?v=20261202-app3"
 ></script>
+<!-- 🔄 サイトが新しくなったら、画面の上に「アップデート」を出す（yuupdate.js） -->
+<script type="module" src="./yuupdate.js?v=20261111-up3"></script>
 
 
 </body>

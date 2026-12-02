@@ -210,7 +210,7 @@ test("NPC の出品：いつも14件ほど。値段は相場（ショップの�
   assert.equal(later.listings.filter((x) => x.npc && !x.au).length, MART.npcSlots, "時間がたつと入れ替わる");
 });
 
-test("NPC の買い取り：相場の1.05倍以下の出品は約半分が買われる。受け取るのは売値−手数料。精算は出品者が開いたとき", async () => {
+test("NPC の買い取り：相場の1.1倍以下の出品は、30分以内に必ず買われる。受け取るのは売値−手数料。精算は出品者が開いたとき", async () => {
   const t = setup({ owned: ALL_OWNED });
   const items = ALL_OWNED.slice(0, MART.maxOpen).map((o) => o.split(":"));
   const ids = [];
@@ -220,12 +220,12 @@ test("NPC の買い取り：相場の1.05倍以下の出品は約半分が買わ
     assert.equal(r.ok, true); ids.push(r.id);
   }
   const before = t.coinsOf(0), totalBefore = t.total();
-  t.state.now += 95 * MIN;
+  t.state.now += 31 * MIN;
   const st = await t.act(1, { action: "martStatus" });
   const stillOpen = ids.filter((id) => st.listings.some((x) => x.id === id));
   const mine = await t.act(0, { action: "martMine" });
   const soldN = ids.length - mine.listings.length;
-  assert.ok(soldN >= 1 && soldN < ids.length, `約半分が NPC に売れる（${soldN}/${ids.length}）`);
+  assert.equal(soldN, ids.length, `30分以内に、すべて NPC に売れる（${soldN}/${ids.length}）`);
   assert.equal(mine.done.filter((d) => d.npc).length, soldN);
   assert.equal(stillOpen.length, mine.listings.length, "買われた出品は、一覧からも消えている");
   const gain = mine.done.reduce((a, d) => a + d.q - d.fee, 0);
@@ -800,4 +800,84 @@ test("人のオークションも、入札がないあいだは即決の値段�
   assert.equal((await t.act(2, { action: "martBid", id: b.id, price: 2000 })).ok, true);
   assert.equal((await t.act(0, { action: "martAnswer", id: b.id, who: "id1", accept: true })).error, "has_bids", "入札があとから入ったら、即決は受けられない");
   assert.equal((await t.act(2, { action: "martOffer", id: b.id, price: 9000 })).error, "has_bids");
+});
+
+test("ベルトコンベアのパーツ（レア・ミューテーション付き）も出品できる。レアは中古に、ミューテーション付きはそのまま買った人へ。E賞の限定品・無料は出品できない", async () => {
+  const t = setup({ owned: ["body:carbon", "weight:platinum", "body:pro@g", "edge:crystal@d", "body:ltd", "body:plain@g"] });
+  await t.act(0, { action: "keshiEquip", eq: { body: "pro@g" } });
+  /* 「出品する」の一覧に出る */
+  const mine = await t.act(0, { action: "martMine" });
+  const ids = mine.sellable.map((x) => `${x.slot}:${x.part}`);
+  for (const id of ["body:carbon", "weight:platinum", "body:pro@g", "edge:crystal@d"]) assert.ok(ids.includes(id), `${id} が一覧に出る`);
+  assert.ok(!ids.includes("body:ltd"), "E賞の限定品は出ない");
+  assert.ok(!ids.includes("body:plain@g"), "無料のパーツのミューテーションは出ない");
+  const g = mine.sellable.find((x) => x.part === "pro@g");
+  assert.equal(g.ref, Math.round(1200 * 0.75), "ミューテーションの相場は、値段（600×2）に合わせる");
+  const ms = await t.act(0, { action: "martStatus" });
+  assert.ok(ms.table.body.some((p) => p.id === "carbon"), "名前の表に、ベルトのレアも入る");
+  assert.equal(ms.mutDefs.g.price, 2);
+  assert.equal((await t.act(0, { action: "martList", slot: "body", part: "ltd", price: 100 })).error, "bad_request");
+  assert.equal((await t.act(0, { action: "martList", slot: "body", part: "plain@g", price: 100 })).error, "bad_request");
+  assert.equal((await t.act(0, { action: "martList", slot: "body", part: "carbon@x", price: 100 })).error, "bad_request");
+  /* ミューテーション付き：そのままの姿で買った人へ */
+  const lg = await t.act(0, { action: "martList", slot: "body", part: "pro@g", price: 2000 });
+  assert.equal(lg.ok, true);
+  assert.deepEqual(t.ownedOf(0).includes("body:pro@g"), false, "預かり");
+  assert.equal(t.fs.plain("yuslotKeshi/id0").eq.body, "plain", "付けていたら外れる");
+  const st = await t.act(1, { action: "martStatus" });
+  assert.equal(st.listings.find((x) => x.id === lg.id).part, "pro@g");
+  const rg = await t.act(1, { action: "martBuy", id: lg.id });
+  assert.equal(rg.ok, true, JSON.stringify(rg)); assert.equal(rg.item.part, "pro@g");
+  assert.ok(t.ownedOf(1).includes("body:pro@g"), "ミューテーションのまま");
+  const eq = await t.act(1, { action: "keshiEquip", eq: { body: "pro@g" } });
+  assert.equal(eq.eq.body, "pro@g");
+  /* レア：売れたら中古で買った人へ（一覧にも強さつきで出る） */
+  const lc = await t.act(0, { action: "martList", slot: "body", part: "carbon", price: 3000 });
+  assert.equal(lc.ok, true);
+  const rc = await t.act(2, { action: "martBuy", id: lc.id });
+  assert.equal(rc.ok, true); assert.equal(rc.item.part, "carbon~u");
+  assert.ok(t.ownedOf(2).includes("body:carbon~u"));
+  const s2 = await t.act(2, { action: "keshiState" });
+  assert.ok(s2.have.body.includes("carbon~u") && s2.table.parts.body.some((p) => p.id === "carbon~u" && p.m > 0), "レアの中古は、強さつきで一覧に出る");
+  assert.ok(!t.ownedOf(2).includes("body:carbon"), "新品は持たない");
+  /* 取り消すと、元の姿で戻る */
+  const lp = await t.act(0, { action: "martList", slot: "weight", part: "platinum", price: 5000 });
+  assert.equal((await t.act(0, { action: "martCancel", id: lp.id })).ok, true);
+  assert.ok(t.ownedOf(0).includes("weight:platinum"), "新品のまま戻る");
+});
+
+test("NPC の買い取り：上限なし（高いパーツも定価の1.1倍まで買う）。1.1倍を超える出品は、30分たっても買わない", async () => {
+  const t = setup({ owned: ALL_OWNED });
+  const [slot, part] = ALL_OWNED.map((o) => o.split(":")).sort((a, b) => KESHI_PARTS[b[0]].find((p) => p.id === b[1]).price - KESHI_PARTS[a[0]].find((p) => p.id === a[1]).price)[0];
+  const ref = Math.round(KESHI_PARTS[slot].find((p) => p.id === part).price * 0.75);
+  const hi = Math.floor(ref * 1.1);
+  const r = await t.act(0, { action: "martList", slot, part, price: hi });
+  assert.equal(r.ok, true);
+  t.state.now += 31 * MIN;
+  const mine = await t.act(0, { action: "martMine" });
+  assert.equal(mine.listings.length, 0, `定価の1.1倍（${hi}）でも30分以内に売れる`);
+  assert.ok(mine.done.some((d) => d.npc && d.q === hi));
+});
+
+test("NPC の値下げ交渉：出品の直後に必ず来る。受ければその額で売れ、断っても（無視しても）値下げなしで30分以内に買われる", async () => {
+  const t = setup({ owned: ALL_OWNED });
+  const [slot, part] = ALL_OWNED[0].split(":");
+  const ref = Math.round(KESHI_PARTS[slot].find((p) => p.id === part).price * 0.75);
+  const a = await t.act(0, { action: "martList", slot, part, price: ref });
+  const [slot2, part2] = ALL_OWNED[1].split(":");
+  const ref2 = Math.round(KESHI_PARTS[slot2].find((p) => p.id === part2).price * 0.75);
+  const b = await t.act(0, { action: "martList", slot: slot2, part: part2, price: ref2 });
+  t.state.now += MIN;   // 出品の1分後
+  const mine = await t.act(0, { action: "martMine" });
+  const A = mine.listings.find((x) => x.id === a.id), B = mine.listings.find((x) => x.id === b.id);
+  assert.ok(A && B, "まだ買われていない");
+  assert.ok(A.npcOffer && A.npcOffer.q < ref, "出品の直後に、値下げの依頼が来る");
+  assert.ok(B.npcOffer && B.npcOffer.q < ref2);
+  const acc = await t.act(0, { action: "martAnswer", id: a.id, who: "npc", accept: true });
+  assert.equal(acc.ok, true); assert.equal(acc.price, A.npcOffer.q, "受けたら、その額で売れる");
+  assert.equal((await t.act(0, { action: "martAnswer", id: b.id, who: "npc", accept: false })).ok, true);
+  t.state.now += 31 * MIN;
+  const after = await t.act(0, { action: "martMine" });
+  assert.equal(after.listings.some((x) => x.id === b.id), false, "断っても、30分以内に買われる");
+  assert.ok(after.done.some((d) => d.npc && d.q === ref2), "値下げなし（出品の値段のまま）で売れる");
 });

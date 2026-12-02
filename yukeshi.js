@@ -4,15 +4,15 @@
      このファイルは、画面（3Dの消しゴム・強さ・パーツの一覧）を描いて、「買う」「付ける」を頼むだけ。
    ・ゆうワールド（yuworld.js）から renderKeshi({ root, api, esc, openRooms, leagueFirst, onBack }) で開く。
 ========================================================= */
-import { keshiStatsView, keshiPunchView, keshiLeaguePhase, eraserIcon } from "./yukeshi-core.js?v=20261026-ltd10";
-import { createEraserStage, SLEEVE_COLORS, sleeveCss } from "./yukeshi3d.js?v=20261026-ltd10";
+import { keshiStatsView, keshiPunchView, keshiLeaguePhase, eraserIcon } from "./yukeshi-core.js?v=20261202-app3";
+import { createEraserStage, SLEEVE_COLORS, sleeveCss } from "./yukeshi3d.js?v=20261202-app3";
 
 const SLOT_NAMES = { body: "本体", edge: "ふち", sole: "そこ", weight: "おもり" };
 const STAT_NAMES = [["m", "重さ"], ["s", "すべり"], ["b", "反発"], ["z", "大きさ"]];
-let ctx = null, st = null, table = null, sel = { tab: "body", picks: {} }, busy = false, stage = null, stylesDone = false, token = 0, practice = null;
+let ctx = null, st = null, table = null, sel = { tab: "body", picks: {} }, busy = false, stage = null, cmpStage = null, stylesDone = false, token = 0, practice = null, belt = null;
 const $ = (s) => ctx && ctx.root.querySelector(s);
 
-export function stopKeshi() { token++; if (stage) { try { stage.dispose(); } catch (_) {} stage = null; } if (practice) practice.stopPractice(); }
+export function stopKeshi() { token++; if (stage) { try { stage.dispose(); } catch (_) {} stage = null; } disposeCmp(); if (practice) practice.stopPractice(); if (belt) belt.stopBelt(); }
 
 export function renderKeshi(c) {
   stopKeshi();
@@ -23,6 +23,12 @@ export function renderKeshi(c) {
   $("#ykBack")?.addEventListener("click", back);
   return load(my);
 }
+//#if WEB
+const BELT_TAG = "<em>ベータ版</em>";
+//#else
+//@ const BELT_TAG = "";
+//#endif
+
 function back() { stopKeshi(); ctx.onBack(); }
 
 async function load(my) {
@@ -44,7 +50,7 @@ function fail(code) {
 
 /* 🏆 最強決定戦の大きなバナー（開催の状態・賞金・エントリー済みかが、ひと目で分かる）。状態は、日付と、ショップを開いたときに受け取った情報だけで作る（追加の通信なし） */
 function leagueBanner() {
-  const lg = st.league || { entered: false, prizes: [0, 0, 0], sets: [[10, 30], [12, 40], [15, 0]], firstMs: 0 };
+  const lg = st.league || { entered: false, prizes: [0, 0, 0, 0, 0], sets: [[10, 30], [12, 40], [15, 0]], firstMs: 0 };
   const now = Date.now(), p = keshiLeaguePhase(now, lg.firstMs || 0);
   const md = (ms) => { const d = new Date(ms + 9 * 3600000); return `${d.getUTCMonth() + 1}/${d.getUTCDate()}`; };
   const times = lg.sets.map(([h, m]) => `${h}:${String(m).padStart(2, "0")}`).join("・");
@@ -52,7 +58,7 @@ function leagueBanner() {
   const line = p.phase === "live" ? `金曜 15:10 まで、毎日 ${times} に5試合ずつ自動で対戦`
     : p.phase === "before" ? `開幕まで あと${p.days}日。いまエントリーすると、第1回の最初から参加できます`
     : `次の週は ${md(p.startMs)}（月）から。エントリーしておくと、毎週自動で参加できます`;
-  const pr = (lg.prizes || []).map((v, i) => `<span><i>${["🥇", "🥈", "🥉"][i]}</i>${Number(v).toLocaleString("ja-JP")}<small>コイン</small></span>`).join("");
+  const pr = (lg.prizes || []).map((v, i) => `<span><i>${["🥇", "🥈", "🥉", "4位", "5位"][i]}</i>${Number(v).toLocaleString("ja-JP")}<small>コイン</small></span>`).join("");
   return `<button type="button" class="kl-banner${p.phase === "live" ? " live" : ""}" id="ykLeague">
     <span class="kl-shine" aria-hidden="true"></span>
     <span class="kl-ribbon">🏆 ${ribbon}</span>
@@ -69,15 +75,18 @@ function drawShell() {
   ctx.root.innerHTML = `<div class="yk2-head"><button type="button" class="yw-back" id="ykBack">← お店の一覧</button><h2>${eraserIcon("ker-inline")} 消しバト</h2><div class="yk2-coins" id="ykCoins"></div></div>
     ${leagueBanner()}
     <button type="button" class="yk2-league-btn yk2-vs-btn" id="ykVs"><span>🥊</span><b>2人対戦</b><em>友達と1対1</em></button>
+    ${st.belt ? `<button type="button" class="yk2-league-btn yk2-belt-btn" id="ykBelt"><span>🍣</span><b>パーツを探す</b>${BELT_TAG}</button>` : ""}
     <button type="button" class="yk2-league-btn yk2-prac-btn" id="ykPractice"><span>🎯</span><b>試し打ち</b><em>いま選んでいる組み合わせで</em></button>
     <p class="yk2-note">パーツを買って、自分だけの最強の消しゴムを作ろう！ パーツは、いくつか選んでまとめて買えます。</p>
     <div class="yk2-stagebox"><div class="yk2-stage" id="ykStage"><div class="yk2-fallback">${eraserIcon("ker-big")}</div></div><div class="yk2-rating" id="ykRating"></div></div>
+    <div class="yk2-namebar" id="ykName"></div>
     <div class="yk2-card"><div class="yk2-stats" id="ykStats"></div></div>
     <div class="yk2-tabs" id="ykTabs"></div>
     <div class="yk2-card"><div class="yk2-parts" id="ykParts"></div><div id="ykAct"></div></div>`;
   $("#ykBack")?.addEventListener("click", back);
   $("#ykLeague")?.addEventListener("click", openLeague);
   $("#ykPractice")?.addEventListener("click", openPractice);
+  $("#ykBelt")?.addEventListener("click", openBelt);
   $("#ykVs")?.addEventListener("click", () => { if (typeof ctx.openRooms === "function") { stopKeshi(); ctx.openRooms(); } });
   draw();
   createEraserStage($("#ykStage")).then((s) => {
@@ -94,14 +103,24 @@ function plan() {
   const toBuy = slots.filter((slot) => !st.have[slot].includes(sel.picks[slot]));
   return { slots, toBuy, part, total: toBuy.reduce((a, slot) => a + part(slot).price, 0) };
 }
+/* 🍣 パーツを探す（ベルトコンベア。ベータ版） */
+async function openBelt() {
+  if (busy) return;
+  const my = token;
+  stopKeshi();
+  try { belt = belt || await import("./yukeshi-belt.js?v=20261202-app3"); }
+  catch (_) { alert("読み込めませんでした。通信環境をご確認のうえ、もう一度お試しください。"); drawShell(); return; }
+  if (token !== my + 1) return;
+  belt.renderBelt({ root: ctx.root, esc: ctx.esc, api: ctx.api, table, st, onBack: () => renderKeshi(ctx) });
+}
 async function openPractice() {
   if (busy) return;
   const pl = plan(), eq = previewEq(), color = st.color, my = token;
   stopKeshi();
-  try { practice = practice || await import("./yukeshi-practice.js?v=20261026-ltd10"); }
+  try { practice = practice || await import("./yukeshi-practice.js?v=20261202-app3"); }
   catch (_) { alert("試し打ちを開けませんでした。通信環境をご確認のうえ、もう一度お試しください。"); drawShell(); return; }
   if (token !== my + 1) return;
-  practice.renderPractice({ root: ctx.root, esc: ctx.esc, table, eq, color, title: pl.slots.length ? `選んでいるパーツ：${pl.slots.map((slot) => pl.part(slot).name).join("・")}（まだ買っていないものも試せます）` : "いま付けているパーツ", onBack: () => drawShell() });
+  practice.renderPractice({ root: ctx.root, esc: ctx.esc, table, eq, color, name: st.name || "", title: pl.slots.length ? `選んでいるパーツ：${pl.slots.map((slot) => pl.part(slot).name).join("・")}（まだ買っていないものも試せます）` : "いま付けているパーツ", onBack: () => drawShell() });
 }
 function updateStage() { if (stage) stage.set(previewEq(), st.color); }
 const sign = (n) => (n > 0 ? "+" + n : String(n));
@@ -110,6 +129,7 @@ function effectText(p) { const t = STAT_NAMES.filter(([k]) => p[k]).map(([k, lab
 function draw() {
   const eq = previewEq(), cur = keshiStatsView(table, st.eq), pre = keshiStatsView(table, eq);
   $("#ykCoins").textContent = `🪙 ${st.coins.toLocaleString("ja-JP")}`;
+  if (!sel.naming) $("#ykName").innerHTML = `<span class="lb">🏷 名前</span><b class="nm">${st.name ? ctx.esc(st.name) : "（まだありません）"}</b>${st.title ? `<span class="yk2-tt">👑 伝説</span>` : ""}<button type="button" class="yk2-name-btn" id="ykNameEdit">${st.name ? "変える" : "つける"}</button>`;
   $("#ykRating").innerHTML = `総合力 <b>${pre.rating}</b>${pre.rating !== cur.rating ? `<span class="${pre.rating > cur.rating ? "up" : "down"}">${pre.rating > cur.rating ? "▲" : "▼"}${Math.abs(pre.rating - cur.rating)}</span>` : ""}`;
   $("#ykStats").innerHTML = STAT_NAMES.map(([k, label]) => {
     const diff = pre[k] - cur[k];
@@ -145,6 +165,19 @@ function draw() {
   $("#ykResetPick")?.addEventListener("click", () => { sel.picks = { ...st.eq }; draw(); updateStage(); });
   ctx.root.querySelectorAll("[data-color]").forEach((b) => b.addEventListener("click", () => setColor(Number(b.dataset.color))));
   $("#ykApply")?.addEventListener("click", apply);
+  $("#ykNameEdit")?.addEventListener("click", editName);
+}
+/* 消しゴムの名前をつける（10文字まで）。書いているあいだは、名前の欄を描き直さない */
+function editName() {
+  const box = $("#ykName"); if (!box || busy) return;
+  sel.naming = true;
+  box.innerHTML = `<span class="lb">🏷 名前</span><input type="text" id="ykNameIn" class="yk2-name-in" maxlength="10" placeholder="10文字まで" value="${ctx.esc(st.name || "")}" autocomplete="off"><button type="button" class="yk2-name-btn ok" id="ykNameSave">保存</button><button type="button" class="yk2-name-btn" id="ykNameCancel">やめる</button>`;
+  const input = $("#ykNameIn"); input.focus(); input.select();
+  const done = () => { sel.naming = false; draw(); };
+  $("#ykNameCancel").addEventListener("click", done);
+  const save = async () => { const r = await call("keshiName", { name: input.value }); if (r) done(); };
+  $("#ykNameSave").addEventListener("click", save);
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); save(); } });
 }
 async function call(action, payload) {
   if (busy) return null;
@@ -165,7 +198,7 @@ async function apply() {
   if (r && r.bought) { ctx.root.querySelector("#ykCoins")?.classList.add("pop"); setTimeout(() => ctx.root.querySelector("#ykCoins")?.classList.remove("pop"), 600); }
 }
 function errorMsg(code) {
-  const m = { insufficient_coins: "コインが足りません。", seated: "ゆうスロの席に着いているあいだは買えません。席を立ってから、もう一度お試しください。", busy: "通信が重なりました。もう一度お試しください。", already_owned: "そのパーツはすでに持っています。", not_published: "消しバトは、ただいま非公開になりました。" };
+  const m = { ng_word: "使えない言葉が入っています。", bad_request: "名前は、10文字までです。", insufficient_coins: "コインが足りません。", seated: "席に着いているあいだは買えません。席を立ってから、もう一度お試しください。", busy: "通信が重なりました。もう一度お試しください。", already_owned: "そのパーツはすでに持っています。", not_published: "消しバトは、ただいま非公開になりました。" };
   alert(m[code] || "うまくいきませんでした（" + (code || "エラー") + "）。もう一度お試しください。");
   if (code === "busy" || code === "already_owned") load(token);
 }
@@ -187,11 +220,48 @@ async function openLeague() {
   try { const r = await ctx.api("keshiLeagueState"); if (t !== token) return; L = r; drawLeague(); }
   catch (e) { if (t !== token) return; ctx.root.querySelector(".yk2-msg").innerHTML = `<b>${ctx.esc(e && e.code === "not_published" ? "消しバトはまだ公開されていません。" : "読み込みに失敗しました。もう一度お試しください。")}</b>`; }
 }
-function sheet(title, html) {
+function disposeCmp() { if (cmpStage) { try { cmpStage.dispose(); } catch (_) {} cmpStage = null; } }
+function sheet(title, html, onClose) {
   const el = document.createElement("div"); el.className = "yl2-sheet";
   el.innerHTML = `<div class="yl2-sheet-box"><h3>${ctx.esc(title)}</h3><div class="yl2-sheet-body">${html}</div><button type="button" class="yw-btn yk2-go" data-close>閉じる</button></div>`;
-  el.addEventListener("click", (e) => { if (e.target === el || e.target.hasAttribute("data-close")) el.remove(); });
+  el.addEventListener("click", (e) => { if (e.target === el || e.target.hasAttribute("data-close")) { el.remove(); if (onClose) onClose(); } });
   ctx.root.appendChild(el);
+  return el;
+}
+const DOW = "日月火水木金土";
+const SWATCH = (color) => `background:${sleeveCss(SLEEVE_COLORS[color] || SLEEVE_COLORS[0])}`;
+/* 🥊 次の試合：次のセットの5試合の相手（前のセットが終わると決まる）。相手の順位・戦績・消しゴムの強さと、「戦力比較」 */
+function nextMatchesHtml() {
+  const nx = L.next;
+  if (!nx) return "";
+  const d = new Date(nx.startMs + 9 * 3600000);
+  const when = `${mdJa(nx.startMs)}（${DOW[d.getUTCDay()]}）${hmJa(d.getUTCHours(), d.getUTCMinutes())}開始`;
+  let body;
+  if (!nx.fixed) body = `<div class="yl2-nx-note">対戦表は、前のセットが終わると発表されます。</div>`;
+  else if (!nx.entered) body = `<div class="yl2-nx-note">このセットは参加しません（エントリーしたあとに決まる、次のセットの表から参加します）。</div>`;
+  else body = nx.rounds.map((r, i) => r.rest
+    ? `<div class="yl2-nx rest"><span class="no">第${i + 1}戦</span><div class="who"><b>休み</b><small>この試合はおやすみです</small></div></div>`
+    : `<div class="yl2-nx"><span class="no">第${i + 1}戦</span><div class="who"><b>${ctx.esc(r.name)}</b><small>リーグ順位 <em>${r.rank ? r.rank + "位" : "—"}</em>${r.w + r.l ? `（${r.w}勝${r.l}敗）` : ""}</small></div>
+      <button type="button" class="yl2-cmp" data-cmp="${i}">戦力比較</button>
+      <div class="yl2-eraser" style="${SWATCH(r.color)}"><small>総合力</small><b>${r.stats.rating}</b></div></div>`).join("");
+  return `<div class="yl2-sec">次の試合<span>${when}</span></div><div class="yl2-nexts">${body}</div>`;
+}
+/* 戦力比較：自分と相手の総合力・4つの能力を並べて、相手の消しゴムを3Dで見せる（勝つ確率は出さない） */
+function compare(i) {
+  const nx = L.next, r = nx && nx.rounds[i];
+  if (!r || r.rest) return;
+  const me = nx.mine, rows = [["総合力", "rating"], ["重さ", "m"], ["すべり", "s"], ["反発", "b"], ["大きさ", "z"]];
+  const bar = (v, win) => `<i class="${win ? "win" : ""}" style="width:${Math.max(4, Math.min(100, v))}%"></i>`;
+  const stat = rows.map(([label, key], n) => { const a = me.stats[key], b = r.stats[key]; return `<div class="yl2-cs${n === 0 ? " main" : ""}"><span class="bar l">${bar(a, a > b)}</span><b class="${a > b ? "win" : ""}">${a}</b><em>${label}</em><b class="${b > a ? "win" : ""}">${b}</b><span class="bar r">${bar(b, b > a)}</span></div>`; }).join("");
+  const parts = ["body", "edge", "sole", "weight"].map((slot, n) => `<div><span>${SLOT_NAMES[slot]}</span><b>${ctx.esc((r.parts && r.parts[n]) || "—")}</b></div>`).join("");
+  const el = sheet(`第${i + 1}戦　戦力比較`, `<div class="yl2-cmp-head"><span>あなた${me.tt ? " 👑" : ""}${me.en ? `<small>「${ctx.esc(me.en)}」</small>` : ""}</span><span>${ctx.esc(r.name)}${r.tt ? " 👑" : ""}${r.en ? `<small>「${ctx.esc(r.en)}」</small>` : ""}</span></div>
+    <div class="yl2-cmp-stage" id="ylCmpStage"></div>
+    ${stat}
+    <div class="yl2-cmp-parts"><b>${ctx.esc(r.name)} の消しゴム</b>${parts}</div>
+    <p class="yl2-cmp-note">試合の前に、改造で変わることがあります（次のセットが始まるときの強さで戦います）。</p>`, disposeCmp);
+  disposeCmp();
+  const host = el.querySelector("#ylCmpStage");
+  createEraserStage(host).then((s) => { if (!s) { host.textContent = "3D を表示できませんでした"; return; } if (!host.isConnected) { s.dispose(); return; } cmpStage = s; s.set(r.eq, r.color); });
 }
 function drawLeague() {
   const w = L.week, pr = L.prizes, me = L.me;
@@ -206,7 +276,7 @@ function drawLeague() {
     ? `第${w.no}回 開催中！毎日 ${first} に5試合ずつ、自動で対戦します。${lastSet ? `最新の試合：<b>${lastSet}</b>` : ""}${me ? "" : "<br>まだ試合をしていません（エントリーすると、次のセットから参加します）。"}`
     : `第${w.no}回は <b>${mdJa(w.setsMs[0])}（月）${hmJa(...L.sets[0])}</b> からスタート！試合は自動で行われ、勝敗だけが表示されます。`;
   const lastCard = L.last
-    ? `<div class="yl2-last"><b>先週（第${Math.max(1, w.no - 1)}回）の結果発表</b>${L.last.top.map((t) => `<div class="${t.mine ? "mine" : ""}"><span>${["🥇", "🥈", "🥉"][t.rank - 1]} ${ctx.esc(t.name)}</span><span>${t.w}勝${t.l}敗</span><em>${t.prize.toLocaleString("ja-JP")}コイン</em></div>`).join("")}${L.last.me ? `<p>あなたは <b>${L.last.me.rank}位</b>（${L.last.me.w}勝${L.last.me.l}敗）でした。</p>` : ""}</div>`
+    ? `<div class="yl2-last"><b>先週（第${Math.max(1, w.no - 1)}回）の結果発表</b>${L.last.top.map((t) => `<div class="${t.mine ? "mine" : ""}"><span>${["🥇", "🥈", "🥉", "4位", "5位"][t.rank - 1]} ${ctx.esc(t.name)}</span><span>${t.w}勝${t.l}敗</span><em>${t.prize.toLocaleString("ja-JP")}コイン</em></div>`).join("")}${L.last.me ? `<p>あなたは <b>${L.last.me.rank}位</b>（${L.last.me.w}勝${L.last.me.l}敗）でした。</p>` : ""}</div>`
     : "";
   const entry = L.entered
     ? `<div class="yl2-entry on"><div class="st">✅ エントリー済み</div><p>毎週、自動で参加扱いになります。参加者：${L.count}人</p><button type="button" class="yl2-quit" id="ylQuit">エントリーをやめる</button></div>`
@@ -221,22 +291,25 @@ function drawLeague() {
     ${lastCard}${entry}
     <div class="yl2-actions"><button type="button" id="ylPrize2">🏅 報酬</button><button type="button" id="ylRanking">👑 ランキング</button><button type="button" id="ylOrder">${eraserIcon("ker-inline")} 消しゴム変更</button></div>
     <div class="yl2-sec">最新試合結果<span>${lastSet && me ? lastSet : ""}</span></div><div class="yl2-matches">${matches}</div>
-    <div class="yl2-sec">通算戦績<span>${me ? `${me.w}勝 ${me.l}敗` : "0勝 0敗"}</span></div><div class="yl2-table"><div class="yl2-row head"><span>日付</span><span>勝敗</span><span>順位</span></div>${rows}</div>`;
+    <div class="yl2-sec">通算戦績<span>${me ? `${me.w}勝 ${me.l}敗` : "0勝 0敗"}</span></div><div class="yl2-table"><div class="yl2-row head"><span>日付</span><span>勝敗</span><span>順位</span></div>${rows}</div>
+    ${nextMatchesHtml()}`;
   const help = () => sheet("最強決定戦のルール", `<ol class="yl2-rules"><li>自分の消しゴム1個で戦います。パーツを買って組み合わせて、最強の消しゴムを作ろう。</li>
     <li>一度エントリーすると、毎週自動で参加扱いになります。</li>
     <li>月曜〜金曜の毎日、${first} に5試合ずつ（1日15試合）、自動で対戦します。</li>
     <li>1試合は3本勝負（2本先取）。結果だけが表示されます。強い消しゴムが有利ですが、毎回勝てるとは限りません。</li>
-    <li>対戦相手は、最初はランダム。そのあとは、勝ち負けの数が近い人になります。</li>
+    <li>対戦相手は、前のセットが終わると、次のセットの5試合ぶんが「次の試合」に発表されます（勝ち負けの数が近い人。週の最初のセットはランダム）。「戦力比較」で、相手の消しゴムも見られます。</li>
     <li>月〜金の勝ち数でランキングが決まり、金曜 15:10 に結果発表。</li></ol>`);
-  const prize = () => sheet("報酬", `<p>金曜 15:10 の結果発表で、ランキングの上位3名にゆうコインをお渡しします。</p><div class="yl2-prizes"><div>🥇 1位<b>${pr[0].toLocaleString("ja-JP")}</b>コイン</div><div>🥈 2位<b>${pr[1].toLocaleString("ja-JP")}</b>コイン</div><div>🥉 3位<b>${pr[2].toLocaleString("ja-JP")}</b>コイン</div></div>`);
-  const ranking = () => sheet("ランキング", L.top.length
-    ? `<p>今週の勝ち数の順位です（参加 ${L.total} 人）。</p><div class="yl2-rk">${L.top.map((t) => `<div class="${t.mine ? "mine" : ""}"><span>${t.rank <= 3 ? ["🥇", "🥈", "🥉"][t.rank - 1] : t.rank + "位"}</span><span class="n">${ctx.esc(t.name)}</span><b>${t.w}勝${t.l}敗</b></div>`).join("")}</div>`
+  const prize = () => sheet("報酬", `<p>金曜 15:10 の結果発表で、ランキングの上位5名にゆうコインをお渡しします。</p><div class="yl2-prizes">${["🥇 1位", "🥈 2位", "🥉 3位", "4位", "5位"].map((label, i) => `<div>${label}<b>${Number(pr[i] || 0).toLocaleString("ja-JP")}</b>コイン</div>`).join("")}</div>`);
+  const ranking = (all = false) => { const el = sheet("ランキング", L.top.length
+    ? `<p>今週の勝ち数の順位です（参加 ${L.total} 人）。</p><div class="yl2-rk">${(all ? L.top : L.top.slice(0, 20)).map((t) => `<div class="${t.mine ? "mine" : ""}"><span>${t.rank <= 3 ? ["🥇", "🥈", "🥉"][t.rank - 1] : t.rank + "位"}</span><span class="n">${ctx.esc(t.name)}</span><b>${t.w}勝${t.l}敗</b></div>`).join("")}</div>${!all && L.top.length > 20 ? `${(() => { const m = L.top.find((t) => t.mine); return m && m.rank > 20 ? `<p>あなたは <b>${m.rank}位</b>（${m.w}勝${m.l}敗）です。</p>` : ""; })()}<button type="button" class="yw-btn yk2-go" data-more style="margin-bottom:8px">もっと見る（全${L.top.length}人）</button>` : ""}`
     : `<p>ランキングは、試合が始まってから表示されます。${L.started ? "" : `（第${w.no}回：${mdJa(w.setsMs[0])}（月）から）`}</p><p>いまのエントリー：${L.count}人</p>`);
+    el.querySelector("[data-more]")?.addEventListener("click", () => { el.remove(); ranking(true); }); };
   $("#ylBack")?.addEventListener("click", () => renderKeshi(ctx));
   $("#ylOrder")?.addEventListener("click", () => renderKeshi(ctx));
   $("#ylHelp")?.addEventListener("click", help);
   $("#ylPrize")?.addEventListener("click", prize); $("#ylPrize2")?.addEventListener("click", prize);
-  $("#ylRanking")?.addEventListener("click", ranking);
+  $("#ylRanking")?.addEventListener("click", () => ranking());
+  ctx.root.querySelectorAll("[data-cmp]").forEach((b) => b.addEventListener("click", () => compare(Number(b.dataset.cmp))));
   $("#ylJoin")?.addEventListener("click", () => setEntry(true));
   $("#ylQuit")?.addEventListener("click", () => { if (confirm("エントリーをやめますか？（あとでまたエントリーできます）")) setEntry(false); });
 }
@@ -287,6 +360,7 @@ function injectStyles() {
   .yk2-prac-btn { margin-top: 8px; background: linear-gradient(135deg, #5b3a1a, #a8651f); box-shadow: 0 4px 14px rgba(120,70,20,.35); } .yk2-prac-btn em { background: #14507a; }
   .yk2-sum { background: #fff8e8; border: 1px solid #f0dc9a; border-radius: 10px; padding: 8px 10px; margin: 0 0 10px; font-size: 12.5px; } .yk2-sum > b { display: block; margin-bottom: 4px; } .yk2-sum div { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; } .yk2-sum em { font-style: normal; font-weight: 800; color: #b45309; } .yk2-sum .tot { border-top: 1px dashed #d9c27a; margin-top: 4px; padding-top: 5px; font-weight: 800; }
   .yk2-resetpick { margin-top: 6px; border: none; background: none; color: #14507a; font-size: 12px; text-decoration: underline; cursor: pointer; padding: 2px 0; }
+  .yk2-belt-btn { margin-top: 8px; background: linear-gradient(135deg, #8a3a1a, #d6702a); box-shadow: 0 4px 14px rgba(160,70,20,.35); } .yk2-belt-btn em { background: #7a4ad6; }
   .yk2-vs-btn { margin-top: 8px; background: linear-gradient(135deg, #14507a, #2a8fc9); box-shadow: 0 4px 14px rgba(20,80,122,.35); } .yk2-vs-btn em { background: #2fa85a; }
   .yk2-league-btn span { font-size: 24px; } .yk2-league-btn b { flex: 1; font-size: 15px; } .yk2-league-btn em { font-style: normal; font-size: 11px; background: #e0902f; color: #fff; border-radius: 999px; padding: 2px 8px; }
   .yl2-banner { position: relative; border-radius: 14px; padding: 14px 14px 12px; color: #fff; background: radial-gradient(circle at 20% 10%, #4a3a8c, #1b1840 70%); box-shadow: inset 0 0 0 2px #d4a93a, 0 4px 14px rgba(20,10,60,.4); }
@@ -310,6 +384,19 @@ function injectStyles() {
   .yl2-sheet { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; z-index: 50; padding: 18px; } .yl2-sheet-box { background: #fff; border-radius: 16px; padding: 16px; max-width: 420px; width: 100%; max-height: 80vh; overflow: auto; } .yl2-sheet-box h3 { margin: 0 0 10px; }
   .yl2-rules { margin: 0; padding-left: 20px; font-size: 13px; line-height: 1.8; color: #444; } .yl2-sheet-body p { font-size: 13px; line-height: 1.8; color: #444; }
   .yl2-prizes { display: grid; gap: 8px; margin: 10px 0 14px; } .yl2-prizes div { background: #fff8e8; border-radius: 10px; padding: 10px 14px; font-weight: 800; display: flex; justify-content: space-between; align-items: center; } .yl2-prizes b { font-size: 20px; color: #b45309; margin-left: auto; margin-right: 4px; }
+  .yl2-nexts { background: #1c1938; padding: 8px; border-radius: 0 0 10px 10px; display: grid; gap: 6px; margin-bottom: 14px; } .yl2-nx-note { color: #cfc8ee; font-size: 12.5px; line-height: 1.7; padding: 8px 6px; }
+  .yl2-nx { display: grid; grid-template-columns: 44px 1fr auto 64px; gap: 8px; align-items: center; background: linear-gradient(#2a2650, #14122e); border: 1px solid rgba(255,255,255,.12); border-radius: 10px; padding: 6px 8px; color: #fff; } .yl2-nx.rest { grid-template-columns: 44px 1fr; opacity: .7; }
+  .yl2-nx .no { font-weight: 900; font-size: 12px; color: #ffe08a; } .yl2-nx .who b { display: block; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .yl2-nx .who small { display: block; font-size: 11px; color: #cfc8ee; } .yl2-nx .who em { font-style: normal; color: #ffe08a; font-weight: 800; }
+  .yl2-cmp { border: 2px solid #d4a93a; background: linear-gradient(#fff6d8, #f0cf6a); color: #5a3800; font-weight: 900; font-size: 12px; border-radius: 10px; padding: 6px 8px; cursor: pointer; }
+  .yl2-eraser { border-radius: 8px; text-align: center; color: #fff; padding: 4px 2px; text-shadow: 0 1px 2px rgba(0,0,0,.7); box-shadow: inset 0 0 0 2px rgba(255,255,255,.55); } .yl2-eraser small { display: block; font-size: 9px; } .yl2-eraser b { font-size: 20px; }
+  .yl2-cmp-head small { display: block; font-weight: 600; font-size: 11px; color: #777; }
+  .yk2-namebar { display: flex; align-items: center; gap: 8px; margin: 8px 0 0; padding: 8px 12px; background: #fff; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,.07); font-size: 14px; } .yk2-namebar .lb { color: #777; font-size: 12px; white-space: nowrap; } .yk2-namebar .nm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .yk2-tt { background: linear-gradient(90deg, #ffe27a, #ffb8f0); color: #4a2a00; font-weight: 900; font-size: 11px; border-radius: 999px; padding: 3px 9px; white-space: nowrap; }
+  .yk2-name-btn { border: none; background: #e9e4f6; color: #443; font-weight: 700; border-radius: 999px; padding: 6px 12px; font-size: 12px; cursor: pointer; white-space: nowrap; } .yk2-name-btn.ok { background: #e0902f; color: #fff; } .yk2-name-in { flex: 1; min-width: 0; font-size: 16px; padding: 6px 10px; border: 2px solid #e0902f; border-radius: 10px; }
+  .yl2-cmp-head { display: flex; justify-content: space-between; font-weight: 800; font-size: 13px; margin-bottom: 4px; } .yl2-cmp-stage { position: relative; height: 170px; border-radius: 12px; background: linear-gradient(135deg, #c8964b, #8a5a1f); overflow: hidden; margin-bottom: 10px; }
+  .yl2-cs { display: grid; grid-template-columns: 1fr 34px 52px 34px 1fr; gap: 4px; align-items: center; font-size: 13px; padding: 3px 0; text-align: center; } .yl2-cs.main { font-size: 15px; } .yl2-cs em { font-style: normal; color: #666; font-size: 12px; } .yl2-cs b { font-weight: 800; } .yl2-cs b.win { color: #d6401f; }
+  .yl2-cs .bar { height: 9px; background: #ece7da; border-radius: 6px; overflow: hidden; display: flex; } .yl2-cs .bar.l { justify-content: flex-end; } .yl2-cs .bar i { display: block; height: 100%; background: #9aa0c8; } .yl2-cs .bar i.win { background: linear-gradient(90deg, #e0902f, #d6401f); }
+  .yl2-cmp-parts { margin-top: 10px; background: #fff8e8; border-radius: 10px; padding: 8px 12px; font-size: 12.5px; } .yl2-cmp-parts > b { display: block; margin-bottom: 4px; } .yl2-cmp-parts div { display: flex; justify-content: space-between; padding: 2px 0; } .yl2-cmp-note { font-size: 11.5px !important; color: #888 !important; }
   .yk2-stage, .yk2-parts, .yk2-tabs { touch-action: manipulation; -webkit-user-select: none; user-select: none; }
   `;
   const el = document.createElement("style"); el.id = "yk2-style"; el.textContent = css; document.head.appendChild(el);

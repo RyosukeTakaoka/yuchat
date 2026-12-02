@@ -2,7 +2,7 @@
    🎊 ゆう番くじ売り場の画面（yuworld.js から呼ばれる）
 
    ・発売前（ふつうの人）：カウントダウンと、A賞・B賞・ラストワン賞のヒントだけ（くじの中身は発売日に発表）。
-   ・発売後：300枚の一覧から自分で選んで買う。1人1日15枚まで。初日は先着、2日目以降は整理券（毎朝 8:00〜8:30 に申込→抽選）。
+   ・発売後：300枚の一覧から自分で選んで買う。1人1日15枚まで。残りが101枚以上のあいだは先着、100枚以下になったら次の日から整理券制（完売まで毎朝 8:30 から先着で配る）。
    ・買ったあとは「券をめくる」演出（タップでめくる／スキップで全部いっぺんに）。景品は買った瞬間にサーバー（Worker）が決めていて、画面は見せるだけ。
    ・管理者だけ：発売前でも本物の売り場を「テスト」で見られる（コインは引かれず、結果もどこにも保存されない）。販売の一時停止・再開もできる。
    ・サーバーの書類（Firestore）には触れず、Worker の bankuji* アクションだけを呼ぶ。
@@ -45,7 +45,7 @@ const ticketLeft = (r) => Math.max(0, (TICKET_USES[r.kind] || 0) - Math.max(0, M
 function prizeLine(r) {
   const p = (st && st.prizes || []).find((x) => x.id === r.id) || {};
   const nm = r.name || p.name || (r.id === "L" ? "ラストワン賞" : `${r.id}賞`);
-  if (r.id === "L") return `${ICON.L} ${nm}（伝説セット）　確変の予約 残り${ticketLeft(r)}回・全5社5株はゆう株に入っています`;
+  if (r.id === "L") return `${ICON.L} ${nm}（伝説セット）　確変の予約 残り${ticketLeft(r)}回・全5社5株はゆう株に入っています・消しバトの伝説セット（限定パーツ一式・限定カラー・称号）は${r.setAt ? "受け取り済み" : "まだ受け取っていません"}`;
   if (r.kind === "stock") return `${ICON[r.id]} ${nm}　ゆう株 ${r.code} ${r.qty}株`;
   if (r.kind === "coin") return `${ICON[r.id]} ${nm}　ゆうコイン ${fmt(r.amount)}`;
   if (r.kind === "gear") return `${ICON[r.id]} ${nm}　消しバトの限定${GEAR[r.code] || "パーツ"}`;
@@ -104,7 +104,7 @@ function draw() {
     </div>
     <div class="yb-bar"><span style="width:${Math.round(((st.pool - st.remaining) / st.pool) * 100)}%"></span></div>
     ${gateHtml(test)}
-    <div class="yb-card"><h3>🎁 景品</h3>${(st.prizes || []).map((p) => `<div class="yb-pz${p.id === "L" ? " last" : ""}"><b>${ICON[p.id] || ""} ${esc(p.name)}</b><span>${esc(p.desc)}</span><em>${p.id === "L" ? "最後の1枚" : `${fmt(p.count)}本`}</em></div>`).join("")}
+    <div class="yb-card"><h3>🎁 景品</h3>${(st.prizes || []).map((p) => `<div class="yb-pz${p.id === "L" ? " last" : ""}"><b>${ICON[p.id] || ""} ${esc(p.name)}</b><span>${esc(p.desc)}</span><em data-left="${p.id}">${leftText(p)}</em></div>`).join("")}
       <p class="yb-small">どの番号を選んでも、景品は箱の中の残りから公平に引かれます。景品は買った瞬間に決まります。</p></div>
     ${canBuy || st.phase === "soldout" ? `<div class="yb-card"><h3>🎟 券を選ぼう（${canBuy ? "タップで選択" : "完売"}）</h3>
       <div class="yb-grid" id="ybGrid">${gridHtml(canBuy)}</div></div>` : ""}
@@ -124,23 +124,58 @@ function draw() {
   tick();
 }
 
-function gateHtml(test) {
-  const p = st.pass;
-  if (test) return `<div class="yb-card yb-gate"><b>🧪 本番の流れ（テストなので何も起きません）</b><p>初日（${mmdd(st.saleStartMs)}）は先着。残りが100枚以下になると、その日の販売は終了。2日目からは毎朝 8:00〜8:30 に整理券に申し込み、当たった人だけが買えます。</p></div>`;
-  if (st.phase === "soldout") return `<div class="yb-card yb-gate"><b>🎉 完売しました！</b><p>ラストワン賞は ${st.lastOne ? `<b>${ctx.esc(st.lastOne.name)}</b> さん` : "出ました"}！</p></div>`;
-  if (st.phase === "closedToday") return `<div class="yb-card yb-gate"><b>⏰ 今日の販売は終了しました</b><p>明日からは整理券制です。毎朝 8:00〜8:30 に「整理券をもらう」で申し込み、当たった人だけが、その日にくじを買えます。</p></div>`;
-  if (st.phase === "needPass" && p) {
-    if (p.state === "before") return `<div class="yb-card yb-gate"><b>🎫 整理券の申込は ${hhmm(p.openMs)} から</b><p>${hhmm(p.openMs)}〜${hhmm(p.closeMs)} に申し込むと、${hhmm(p.closeMs)} の抽選で当たった人だけが、今日くじを買えます。</p><div class="yb-count" id="ybGateCount" data-to="${p.openMs}"></div></div>`;
-    if (p.state === "canApply") return `<div class="yb-card yb-gate"><b>🎫 整理券の申込中！</b><p>${hhmm(p.closeMs)} までに申し込むと、抽選で当たった人だけが今日くじを買えます。</p><button type="button" class="yb-buy" id="ybApply">整理券をもらう（申し込む）</button><div class="yb-count" id="ybGateCount" data-to="${p.closeMs}"></div></div>`;
-    if (p.state === "applied") return `<div class="yb-card yb-gate"><b>✅ 申し込みました</b><p>${hhmm(p.closeMs)} の抽選のあと、ここで結果が分かります。</p><div class="yb-count" id="ybGateCount" data-to="${p.closeMs}"></div></div>`;
-    if (p.state === "lost") return `<div class="yb-card yb-gate"><b>😢 今回は整理券が当たりませんでした</b><p>（${fmt(p.applicants)}人の申込から ${fmt(p.count)}人に配られました）明日 8:00〜8:30 にまた申し込めます。</p></div>`;
-    return `<div class="yb-card yb-gate"><b>🎫 今日の整理券は締め切りました</b><p>明日 8:00〜8:30 に申し込めます。</p></div>`;
-  }
-  if (st.mode === "pass" && p && p.state === "won") return `<div class="yb-card yb-gate yb-win"><b>🎉 整理券が当たりました！</b><p>今日の分（あと ${Math.max(0, st.perDay - st.todayCount)}枚）を買えます。</p></div>`;
-  if (st.mode === "open") return `<div class="yb-card yb-gate"><b>🏃 今日は先着販売です</b><p>残りが100枚以下になると、今日の販売は終了します（明日から整理券制）。</p></div>`;
-  return "";
+/* 景品の残り本数の表示（リアルタイム更新：数秒おきに、軽い更新 bankujiLeft で書き換える） */
+function leftText(p) {
+  const test = st.adminPreview === true, left = st.left ? Number(st.left[p.id]) : null;
+  if (test || left == null || Number.isNaN(left)) return p.id === "L" ? "最後の1枚" : `${fmt(p.count)}本`;
+  if (p.id === "L") return left > 0 ? "最後の1枚（まだ）" : "出ました";
+  return left > 0 ? `残り ${fmt(left)}/${fmt(p.count)}本` : "完売";
+}
+function paintLight() {
+  if (!ctx || !st) return;
+  const rm = $("#ybRemain"); if (rm) rm.innerHTML = `${fmt(st.remaining)}<i>/ ${fmt(st.pool)}枚</i>`;
+  const bar = ctx.root.querySelector(".yb-bar span"); if (bar) bar.style.width = `${Math.round(((st.pool - st.remaining) / st.pool) * 100)}%`;
+  (st.prizes || []).forEach((p) => { const el = ctx.root.querySelector(`[data-left="${p.id}"]`); if (el) { el.textContent = leftText(p); el.classList.toggle("out", st.left && Number(st.left[p.id]) <= 0); } });
+}
+let lightAt = 0, lightBusy = false;
+async function pollLight() {
+  if (lightBusy) return; lightBusy = true; lightAt = Date.now();
+  try {
+    const r = await ctx.api("bankujiLeft");
+    if (!ctx || !st || !r || !r.sold) return;
+    const soldChanged = r.sold !== st.sold;
+    st.left = r.left; st.remaining = r.remaining; st.sold = r.sold;
+    paintLight();
+    if (r.passLeft != null && st.pass && st.pass.state === "canApply") {   // 整理券の残り（先着で配っているあいだ）
+      st.pass.left = r.passLeft; const el = $("#ybPassLeft"); if (el) el.textContent = fmt(r.passLeft);
+      if (r.passLeft <= 0) { load(); return; }
+    }
+    if (soldChanged) {
+      const had = picks.size;
+      picks = new Set([...picks].filter((n) => st.sold[n] !== "1"));
+      const grid = $("#ybGrid"); if (grid) { grid.innerHTML = gridHtml(st.phase === "selling"); refreshPicks(); }
+      if (picks.size < had) setNote("選んだ券の一部が、先に売れてしまいました。");
+    }
+    if (r.done || (r.mode && r.mode !== st.mode) || (st.mode === "open" && st.phase === "selling" && st.remaining <= (r.stopRemaining || 0))) load();   // 完売・その日の販売の終わりは、全体を読み直す
+  } catch (_) { /* 次の回にもう一度 */ }
+  finally { lightBusy = false; }
 }
 
+function gateHtml(test) {
+  const p = st.pass;
+  if (test) return `<div class="yb-card yb-gate"><b>🧪 本番の流れ（テストなので何も起きません）</b><p>残りが101枚以上のあいだは、毎日先着で買えます。残りが100枚以下になると、その日の販売は終了。次の日からは、完売まで毎朝 8:30 から整理券を先着で配り、持っている人だけが買えます。</p></div>`;
+  if (st.phase === "soldout") return `<div class="yb-card yb-gate"><b>🎉 完売しました！</b><p>ラストワン賞は ${st.lastOne ? `<b>${ctx.esc(st.lastOne.name)}</b> さん` : "出ました"}！</p></div>`;
+  if (st.phase === "closedToday") return `<div class="yb-card yb-gate"><b>⏰ 今日の販売は終了しました</b><p>残りが100枚以下になったので、明日からは整理券制です。完売まで毎朝 8:30 から、整理券を先着で配ります（持っている人だけが、その日にくじを買えます）。</p></div>`;
+  if (st.phase === "needPass" && p) {
+    const passLeft = `<p>今日の整理券：先着 ${fmt(p.count)}枚（残り <b id="ybPassLeft">${fmt(p.left)}</b>枚）</p>`;
+    if (p.state === "before") return `<div class="yb-card yb-gate"><b>🎫 整理券は ${hhmm(p.openMs)} から配ります</b><p>残りが100枚以下なので、整理券制です。${hhmm(p.openMs)} から先着で配ります。持っている人だけが、今日くじを買えます。</p>${passLeft}<div class="yb-count" id="ybGateCount" data-to="${p.openMs}"></div></div>`;
+    if (p.state === "canApply") return `<div class="yb-card yb-gate"><b>🎫 整理券を配布中！（先着）</b>${passLeft}<button type="button" class="yb-buy" id="ybApply">整理券をもらう</button></div>`;
+    return `<div class="yb-card yb-gate"><b>🎫 今日の整理券は配り終わりました</b><p>明日の ${hhmm(p.openMs)} から、また先着で配ります（完売するまで毎日）。</p></div>`;
+  }
+  if (st.mode === "pass" && p && p.state === "won") return `<div class="yb-card yb-gate yb-win"><b>🎉 整理券をもらいました！</b><p>今日の分（あと ${Math.max(0, st.perDay - st.todayCount)}枚）を買えます。</p></div>`;
+  if (st.mode === "open") return `<div class="yb-card yb-gate"><b>🏃 いまは先着販売です</b><p>残りが100枚以下になると、その日の販売は終了します（次の日から、整理券制）。</p></div>`;
+  return "";
+}
 function gridHtml(canBuy) {
   const sold = st.sold || "";
   let out = "";
@@ -154,8 +189,8 @@ function gridHtml(canBuy) {
 function mineHtml(mine) {
   const list = mine.prizes || [];
   if (!list.length) return `<div class="yb-card"><h3>🎒 もちもの</h3><p class="yb-small">まだ景品はありません。くじを引くと、ここに入ります。</p></div>`;
-  const usable = (r) => (r.kind === "gear" || r.kind === "color") && !(r.used > 0) && !st.adminPreview;   // E賞・F賞は、消しバトの持ちものに入れて使う
-  const rows = list.slice().reverse().map((r) => `<div class="yb-own${RARE.has(r.id) ? " rare" : ""}">${ctx.esc(prizeLine(r))}${r.used > 0 ? "（使用済み）" : ""}${usable(r) ? ` <button type="button" class="yb-use" data-use="${Number(r.n)}">消しバトで使う</button>` : ""}</div>`).join("");
+  const usable = (r) => ((r.kind === "gear" || r.kind === "color") && !(r.used > 0) || (r.kind === "last" && !r.setAt)) && !st.adminPreview;   // E賞・F賞は、消しバトの持ちものに入れて使う
+  const rows = list.slice().reverse().map((r) => `<div class="yb-own${RARE.has(r.id) ? " rare" : ""}">${ctx.esc(prizeLine(r))}${r.used > 0 && r.kind !== "last" ? "（使用済み）" : ""}${usable(r) ? ` <button type="button" class="yb-use" data-use="${Number(r.n)}">${r.kind === "last" ? "伝説セットを受け取る" : "消しバトで使う"}</button>` : ""}</div>`).join("");
   const coin = list.filter((r) => r.kind === "coin").reduce((s, r) => s + (r.amount || 0), 0);
   const stock = list.filter((r) => r.kind === "stock").reduce((s, r) => s + (r.qty || 0), 0);
   return `<div class="yb-card"><h3>🎒 もちもの（${fmt(list.length)}枚ぶん）</h3>
@@ -193,7 +228,7 @@ function setNote(t) { note = t; const el = $("#ybNote"); if (el) el.textContent 
 
 const ERR = {
   bad_count: "1回に買えるのは15枚までです。", daily_limit: "今日の購入上限（15枚）に達しています。", insufficient_coins: "コインが足りません。",
-  closed_today: "今日の販売は終了しました（明日から整理券制）。", no_pass: "今日は整理券が当たっていないので買えません。", pass_pending: "整理券の抽選が終わるまでお待ちください。",
+  closed_today: "今日の販売は終了しました（明日から整理券制）。", no_pass: "今日は整理券をもらっていないので買えません。", pass_pending: "整理券は 8:30 から配ります。お待ちください。",
   sold_out: "売り切れです。", paused: "ただいま一時停止中です。", busy: "混み合っています。もう一度「買う」を押してください。", not_started: "まだ発売前です。",
   not_enough: "残りの枚数が足りません。", taken: "選んだ券の一部が、先に売れてしまいました。選びなおしてください。", bad_request: "選んだ券を確認できませんでした。"
 };
@@ -228,8 +263,9 @@ async function buy() {
 async function useGear(n) {
   if (busy) return;
   const rec = ((st && st.mine && st.mine.prizes) || []).find((r) => r.n === n);
-  const what = rec ? prizeLine(rec).replace(/^\S+\s+/, "") : "この景品";
-  if (!window.confirm(`${what} を、消しバトの持ちものに入れますか？（入れたあとは、消しバトのショップで付けられます）`)) return;
+  const isLast = !!(rec && rec.kind === "last");
+  const what = isLast ? "伝説セット（限定パーツ一式・限定カラー「レジェンド」・称号「👑 伝説」）" : rec ? prizeLine(rec).replace(/^\S+\s+/, "") : "この景品";
+  if (!window.confirm(`${what} を、消しバトの持ちものに入れますか？（入れたあとは、消しバトのショップで付けられます${isLast ? "。確変台の予約の回数は、そのままです" : ""}）`)) return;
   busy = true;
   try {
     const r = await ctx.api("bankujiUse", { n });
@@ -242,7 +278,8 @@ async function useGear(n) {
 }
 async function applyPass() {
   if (busy) return; busy = true;
-  try { await ctx.api("bankujiApply"); } catch (e) { const code = e && (e.code || (e.detail && e.detail.error)); setNote(code === "apply_closed" ? "申込は締め切りました。" : "申し込めませんでした。"); }
+  try { const r = await ctx.api("bankujiApply"); setNote(r && r.already ? "すでに整理券をもらっています。" : "整理券をもらいました！くじを買えます。"); }
+  catch (e) { const code = e && (e.code || (e.detail && e.detail.error)); setNote(code === "passes_gone" ? "ごめんなさい、今日の整理券は配り終わりました。" : code === "apply_not_open" ? "整理券は 8:30 から配ります。" : code === "busy" ? "混み合っています。もう一度押してください。" : "もらえませんでした。"); }
   busy = false; load();
 }
 async function togglePause() {
@@ -362,8 +399,11 @@ function tick() {
     g.textContent = left > 0 ? `あと ${untilText(left)}` : "時刻になりました…";
     if (left <= 0 && Date.now() - pollAt > 3000) load();
   }
-  // 売れ行きを定期的に更新（ほかの人が買った券を反映）。めくる演出・購入中は止める
-  if (st && !busy && !playing && st.phase !== "before" && Date.now() - pollAt > 20000 && !document.hidden) load();
+  // 売れ行き・景品の残りは、軽い更新を5秒おきに（ほかの人が買った券を、ほぼリアルタイムで反映）。ユーザーの書類まで読む全体の更新は60秒おき。めくる演出・購入中・画面が見えないときは止める
+  if (st && !busy && !playing && !document.hidden && !st.adminPreview) {
+    if (st.phase !== "before" && Date.now() - pollAt > 60000) load();
+    else if ((st.phase === "selling" || st.phase === "needPass" || st.phase === "closedToday") && Date.now() - lightAt > 5000) pollLight();
+  }
 }
 
 function injectStyles() {
@@ -405,7 +445,7 @@ function injectStyles() {
   .yb-gate b { font-size: 15px; } .yb-gate p { margin: 6px 0 0; font-size: 13px; line-height: 1.8; color: #444; } .yb-win { border: 2px solid #ffd24a; background: #fffbe8; }
   .yb-gate .yb-count { background: #f0eaff; color: #5a2fc2; font-weight: 800; padding: 6px 12px; min-width: 0; margin: 8px 0 0; display: block; text-align: center; }
   .yb-pz { display: grid; grid-template-columns: 96px 1fr auto; gap: 8px; align-items: center; padding: 7px 0; border-bottom: 1px dashed #eee; font-size: 12.5px; } .yb-pz b { font-size: 13px; } .yb-pz span { color: #555; } .yb-pz em { font-style: normal; font-weight: 800; color: #7b2ff7; }
-  .yb-pz.last { background: #fff0f6; border-radius: 8px; padding-left: 6px; }
+  .yb-pz em.out { color: #999; text-decoration: line-through; } .yb-pz.last { background: #fff0f6; border-radius: 8px; padding-left: 6px; }
   .yb-grid { display: grid; grid-template-columns: repeat(10, 1fr); gap: 4px; }
   .yb-t { padding: 0; aspect-ratio: 1; border-radius: 6px; border: 1px solid #e0c6c6; background: #e53a3a; color: #fff; font-size: 10.5px; font-weight: 800; cursor: pointer; font-variant-numeric: tabular-nums; }
   .yb-t.on { background: #ffd24a; color: #6a3a00; border-color: #ff8a00; box-shadow: 0 0 0 2px #ff8a00 inset; transform: scale(1.06); }

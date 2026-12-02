@@ -28,12 +28,12 @@
    設定（Cloudflare の Worker → Settings → Variables and Secrets）：
      FIREBASE_SERVICE_ACCOUNT  （Secret）Firebase のサービスアカウントの鍵 JSON
      FIREBASE_PROJECT_ID       （Text）  yuuchat-be666
-     ALLOWED_ORIGINS           （Text）  https://yuchin0809.github.io
+     ALLOWED_ORIGINS           （Text）  https://yuchin0809.github.io,capacitor://localhost
      ADMIN_UID                 （Text）  g51wzTvJFsZiYEfre5aDuDckJXY2（省略時もこの値）
 ========================================================= */
 
 const DEFAULT_PROJECT_ID = "yuuchat-be666";
-const DEFAULT_ALLOWED_ORIGINS = "https://yuchin0809.github.io";
+const DEFAULT_ALLOWED_ORIGINS = "https://yuchin0809.github.io,capacitor://localhost";   // capacitor://localhost＝iPhone アプリ（画面をアプリの中に入れている）
 const GOOGLE_JWKS_URL = "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com";
 /* identitytoolkit：👤 ユーザー管理（パスワード設定・停止・削除）で Firebase Authentication を操作するため */
 const OAUTH_SCOPES = "https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/firebase.messaging https://www.googleapis.com/auth/identitytoolkit";
@@ -68,15 +68,29 @@ export default {
     ctx.waitUntil(runTheftTick(env, event.scheduledTime).catch((error) => console.error("theft tick error", String(error?.message || error).slice(0, 300))));
     /* 🛠 ゆう経済の1日1回の処理（株価・利息など）の見守り：GitHub Actions の定期実行が来なかった日の保険。決まった数回の分だけ動く */
     ctx.waitUntil(runDailyWatchdogTick(env, event.scheduledTime).catch((error) => console.error("daily watchdog error", String(error?.message || error).slice(0, 300))));
+    /* 🛠 ゆう経済の1日1回の処理（株価・利息・ゆう税・総資産ランキング）と、総資産ランキングの1時間おきの更新。決まった分以外は Firestore に触れずにすぐ戻る */
+    ctx.waitUntil(runEconomyTick(env, event.scheduledTime).catch((error) => console.error("economy tick error", String(error?.message || error).slice(0, 300))));
+    /* 🏇 ゆうダービーの精算：自動開催の回（11:30・15:02）のあと、決まった数回の分に、未精算の馬券を全員ぶん精算する（GitHub の定期実行・アプリを開くことに頼らない）。それ以外の分は Firestore に触れずにすぐ戻る */
+    /* ⭐ サポーターへのお知らせ：2026-11-11（水）8:20 に1回だけ、そのときのサポーターの通知をONにしている端末へ。それ以外の分は Firestore に触れずにすぐ戻る */
+    ctx.waitUntil(runSupporterAnnounceTick(env, event.scheduledTime).catch((error) => console.error("supporter announce error", String(error?.message || error).slice(0, 300))));
+    ctx.waitUntil(runDerbySettleTick(env, event.scheduledTime).catch((error) => console.error("derby settle error", String(error?.message || error).slice(0, 300))));
+    /* 🏦 ゆう基金：毎日 9:15（日本時間）に、スリ・ゆう税でたまったコインを、総資産の少ない人から順に配る。それ以外の分は Firestore に触れずにすぐ戻る */
+    ctx.waitUntil(runFundTick(env, event.scheduledTime).catch((error) => console.error("fund tick error", String(error?.message || error).slice(0, 300))));
+    /* 🏦 ゆう基金ができる前に集めた分（ゆう税・スリ）を、1回だけ基金に足す（11/4〜11/5 の 10 分おき。済んだら何もしない） */
+    ctx.waitUntil(runFundBackfillTick(env, event.scheduledTime).catch((error) => console.error("fund backfill error", String(error?.message || error).slice(0, 300))));
     /* 🎫 先着ゲームの週間ランキング：毎週金曜 15:10（日本時間）に結果発表（1位500・2位250・3位100コイン）。それ以外の分は Firestore に触れずにすぐ戻る */
     ctx.waitUntil(runBattleWeekTick(env, event.scheduledTime).catch((error) => console.error("battle week error", String(error?.message || error).slice(0, 300))));
     /* 🎲 ヨットの週間ランキング：毎週金曜 15:10（日本時間）に結果発表（1位500・2位300・3位100コイン。お知らせ・通知は出さない）。それ以外の分は Firestore に触れずにすぐ戻る */
     ctx.waitUntil(runYachtWeekTick(env, event.scheduledTime).catch((error) => console.error("yacht week error", String(error?.message || error).slice(0, 300))));
-    /* 🧽 消しバトのリーグ戦：月〜金の 10:30・12:40・15:00 に5試合ずつ自動で行い、金曜 15:10 に結果発表（1位3000・2位2000・3位600コイン。お知らせは流さない）。それ以外の分は Firestore に触れずにすぐ戻る */
+    /* 🧽 消しバトのリーグ戦：月〜金の 10:30・12:40・15:00 に5試合ずつ自動で行い、金曜 15:10 に結果発表（1位6000・2位4000・3位2500・4位1500・5位800コイン。お知らせは流さない）。それ以外の分は Firestore に触れずにすぐ戻る */
     ctx.waitUntil(runKeshiLeagueTick(env, event.scheduledTime).catch((error) => console.error("keshi league error", String(error?.message || error).slice(0, 300))));
     /* 💸 コイン送金：3日たっても承認されない申請を、1日1回（日本時間 3:07）自動で却下して返金する。それ以外の分は Firestore に触れずにすぐ戻る */
     /* 🗓 予約公開：決まった時刻に、ヨット・消しバトの公開スイッチを入れる（1回だけ）。それ以外の分は Firestore に触れずにすぐ戻る */
     ctx.waitUntil(runScheduledPublishTick(env, event.scheduledTime).catch((error) => console.error("scheduled publish error", String(error?.message || error).slice(0, 300))));
+    /* 📸 YuSnap：決まった時刻の5分間だけ通知／毎日3:10〜3:20に古い写真を消す。それ以外の分は Firestore に触れずにすぐ戻る */
+    ctx.waitUntil(runYurealLaunchTick(env, event.scheduledTime).catch((error) => console.error("yureal launch error", String(error?.message || error).slice(0, 300))));
+    ctx.waitUntil(runYurealTick(env, event.scheduledTime).catch((error) => console.error("yureal tick error", String(error?.message || error).slice(0, 300))));
+    ctx.waitUntil(runBilliardsAnnounceTick(env, event.scheduledTime).catch((error) => console.error("billiards announce error", String(error?.message || error).slice(0, 300))));
     ctx.waitUntil(runTransferExpiryTick(env, event.scheduledTime).catch((error) => console.error("transfer expiry error", String(error?.message || error).slice(0, 300))));
   }
 };
@@ -119,12 +133,35 @@ export async function handleRequest(request, env = {}, deps = createDefaultDeps(
       const result = await handleAdminAction(deps, uid, body);
       return jsonResponse(result, result.status || 200, cors);
     }
+    /* ⭐ サポーター（有料プラン）：自分の状態・好みの設定・マイ記録・要望、全員ぶんの目印の一覧 */
+    if (new URL(request.url).pathname.replace(/\/+$/, "") === "/supporter") {
+      const result = await handleSupporterAction(deps, uid, body);
+      return jsonResponse(result, result.status || 200, cors);
+    }
+    /* 🎟 招待コード：登録済みの人が自分のコードを作る（create）／新しく登録する人がコードを使う（redeem） */
+    if (new URL(request.url).pathname.replace(/\/+$/, "") === "/invite") {
+      const result = await handleInviteAction(deps, uid, body);
+      return jsonResponse(result, result.status || 200, cors);
+    }
+    /* 🗑 アカウントの削除：本人だけ（App Store の審査で、アプリの中から消せることが必要）。管理者の完全削除と同じ処理で、名前を入力して確かめる */
+    if (new URL(request.url).pathname.replace(/\/+$/, "") === "/account") {
+      const result = body?.action === "deleteMyAccount" ? await selfDeleteAccount(deps, uid, body) : { status: 400, error: "unknown_action" };
+      return jsonResponse(result, result.status || 200, cors);
+    }
     /* 💰 ゆう経済・🏇 ゆうダービー：本人の操作（残高・締切・結果・払い戻しはサーバーで確かめる） */
     if (new URL(request.url).pathname.replace(/\/+$/, "") === "/economy") {
       const result = await handleEconomyAction(deps, uid, body);
       return jsonResponse(result, result.status || 200, cors);
     }
     /* 🎰 ゆうワールド「ゆうスロ」：着席・スピン・精算・公開設定（残高・抽選・精算はサーバーが確定） */
+    if (new URL(request.url).pathname.replace(/\/+$/, "") === "/friend") {
+      const result = await handleFriendAction(deps, uid, body);
+      return jsonResponse(result, result.status || 200, cors);
+    }
+    if (new URL(request.url).pathname.replace(/\/+$/, "") === "/yureal") {
+      const result = await handleYurealAction(deps, uid, body);
+      return jsonResponse(result, result.status || 200, cors);
+    }
     if (new URL(request.url).pathname.replace(/\/+$/, "") === "/yuslot") {
       const result = await handleYuslotAction(deps, uid, body);
       return jsonResponse(result, result.status || 200, cors);
@@ -209,7 +246,7 @@ export async function notifyForMessage(deps, uid, messageId) {
    ・招待（gameInvites/{ルームID}_{相手のuid}）を作った本人（fromUid）の画面から呼ばれ、招待された相手の全端末へ送る。
    ・招待した本人でなければ送れない／まだ「返事待ち（pending）」の新しい招待だけ／同じ招待は1回だけ（notificationLogs）。
    ・通知を ON にしている端末（fcmTokens がある人）だけに届く。アプリを開いているときは、画面の中のお知らせ（招待のバナー）で気づける。 */
-const GAME_NAMES = { othello: "オセロ", shogi: "将棋", daifugo: "大富豪", yacht: "ヨット", keshi: "消しバト" };
+const GAME_NAMES = { othello: "オセロ", shogi: "将棋", daifugo: "大富豪", yacht: "ヨット", keshi: "消しバト", billiards: "ビリヤード" };
 export async function notifyForGameInvite(deps, uid, inviteId) {
   const fs = deps.firestore;
   const invite = await fs.get(`gameInvites/${inviteId}`);
@@ -289,8 +326,17 @@ export async function resolveRecipients(fs, message, uid) {
   return null;
 }
 
+/* 通知の文（LINE の通知にならう）。本文は25文字まで・改行は空白にする。画像は本文のかわりに「画像を送信しました」。
+   グループ：タイトル＝グループ名／本文＝「送った人：本文」。1対1：タイトル＝送った人／本文＝本文 */
+const NOTIFY_TEXT_MAX = 25;
+export function notificationPreview(message) {
+  if (message.image) return "画像を送信しました";
+  const text = truncate(String(message.text || "").replace(/\s+/g, " ").trim(), NOTIFY_TEXT_MAX);
+  return text || "メッセージを送信しました";
+}
 export function buildNotificationData(messageId, message, target) {
   const sender = truncate(message.sender || "友達", 30);
+  const preview = notificationPreview(message);
 
   if (target.chatType === "group") {
     return {
@@ -298,8 +344,8 @@ export function buildNotificationData(messageId, message, target) {
       messageId,
       chatType: "group",
       groupId: target.groupId,
-      title: "ゆうChat",
-      body: `${truncate(target.groupName, 30)}グループに新しいメッセージがあります`,
+      title: truncate(target.groupName, 30),
+      body: `${sender}：${preview}`,
       link: `./?open=chat&group=${encodeURIComponent(target.groupId)}`,
       tag: `message-${messageId}`
     };
@@ -310,8 +356,8 @@ export function buildNotificationData(messageId, message, target) {
     messageId,
     chatType: "friend",
     friendshipId: target.friendshipId,
-    title: "ゆうChat",
-    body: `${sender}さんからメッセージが届きました`,
+    title: sender,
+    body: preview,
     link: `./?open=chat&friendship=${encodeURIComponent(target.friendshipId)}`,
     tag: `message-${messageId}`
   };
@@ -356,13 +402,15 @@ async function claimBroadcastLog(deps, logId, kind) {
   }
 }
 
+/* iPhone アプリ（fcmTokens の platform が "ios-app"）には、コインを賭けるゲーム（ダービー・確変）の通知は送らない。アプリの中では、そのゲームを出していないため */
+const IOS_APP_HIDDEN_KINDS = new Set(["derby", "kaku"]);
 export async function sendBroadcastNotification(deps, logId, data, filterUid = null, dataForUid = null) {
   const fs = deps.firestore;
   const claimed = await claimBroadcastLog(deps, logId, data.kind || "");
   if (!claimed) return { skipped: "duplicate" };
 
   // filterUid＝通知の好みで、送らない人を外す／dataForUid＝人ごとに中身を変える（null を返した人には送らない。本人の結果だけを届けるため）
-  const targets = (await fs.query("fcmTokens", [], { select: ["uid"] })).filter((d) => !filterUid || filterUid(d.data?.uid)).map((d) => ({ token: d.id, data: dataForUid ? dataForUid(d.data?.uid) : data })).filter((t) => t.data);
+  const targets = (await fs.query("fcmTokens", [], { select: ["uid", "platform"] })).filter((d) => !filterUid || filterUid(d.data?.uid)).map((d) => ({ token: d.id, platform: d.data?.platform, data: dataForUid ? dataForUid(d.data?.uid) : data })).filter((t) => t.data && !(t.platform === "ios-app" && (IOS_APP_HIDDEN_KINDS.has(t.data.kind) || t.data.scope === "web")));
   const tokens = targets.map((t) => t.token);
   let sent = 0, failed = 0, removed = 0;
   await Promise.all(targets.map(async ({ token, data }) => {
@@ -443,9 +491,16 @@ export async function notifyDerbyStartingSoon(deps, now = deps.now()) {
 
 /* ----- 📢 新しいお知らせ ----- */
 
+/* 賭けに関係するお知らせは「サイトだけ」。アプリ版（賭けの機能が無い）には、通知もお知らせの表示も出さない */
+const WEB_ONLY_WORDS = /ダービー|競馬|馬券|オッズ|スロット|ゆうスロ|宝くじ|番くじ|くじ|確変|ジャックポット|ゆうcoin.{0,6}賭|賭け/i;
+export function isWebOnlyAnnouncement(a) {
+  return a?.scope === "web" || WEB_ONLY_WORDS.test(`${a?.title || ""}\n${a?.body || ""}`);
+}
+
 export function announcementNotificationData(id, announcement) {
   return {
     kind: "announcement",
+    ...(isWebOnlyAnnouncement(announcement) ? { scope: "web" } : {}),
     announcementId: id,
     title: "📢 ゆうChatアップデート",
     body: truncate(announcement?.title || "新しいお知らせがあります", 60),
@@ -522,7 +577,7 @@ export async function handleAdminAction(deps, callerUid, body) {
 
   const action = typeof body?.action === "string" ? body.action : "";
   const uid = typeof body?.uid === "string" ? body.uid : "";
-  const noUidActions = ["listUsers", "notifyAnnouncement", "renameUserRefs", "transferList", "transferApprove", "transferReject", "kakuWinners", "keshiLeagueEnroll", "economyReport"];
+  const noUidActions = ["listUsers", "notifyAnnouncement", "tagAnnouncements", "renameUserRefs", "transferList", "transferApprove", "transferReject", "kakuWinners", "keshiLeagueEnroll", "economyReport", "grantKakuTicket", "bankujiPrize", "bankujiResetLimit", "fundDistribute", "fundBackfill", "derbySettle", "lotteryRepay", "supporterList", "supporterSet", "supporterRequests", "supporterRequestDone", "reportList", "reportDone"];
   if (!noUidActions.includes(action) && !UID_PATTERN.test(uid)) return { status: 400, error: "invalid_uid" };
 
   try {
@@ -538,11 +593,25 @@ export async function handleAdminAction(deps, callerUid, body) {
       case "previewAssets": return await adminPreviewAssets(deps, uid, body);
       case "adjustAssets": return await adminAdjustAssets(deps, callerUid, uid, body);
       case "notifyAnnouncement": return await adminNotifyAnnouncement(deps, body);
+      case "tagAnnouncements": return await adminTagAnnouncements(deps);
       case "renameUserRefs": return await adminRenameUserRefs(deps, body);
       case "lotteryRefund": return await adminLotteryRefund(deps, callerUid, uid, body);
       case "kakuWinners": return await adminKakuWinners(deps, body);
       case "keshiLeagueEnroll": return await adminKeshiLeagueEnroll(deps, callerUid, body);
       case "economyReport": return await adminEconomyReport(deps);
+      case "grantKakuTicket": return await adminGrantKakuTicket(deps, callerUid, uid, body);
+      case "bankujiPrize": return await adminBankujiPrize(deps, callerUid, body);
+      case "bankujiResetLimit": return await adminBankujiResetLimit(deps, callerUid);
+      case "fundDistribute": return await adminFundDistribute(deps, callerUid);
+      case "derbySettle": return await adminDerbySettle(deps, callerUid);
+      case "supporterList": return await adminSupporterList(deps);
+      case "supporterRequests": return await adminSupporterRequests(deps);
+      case "supporterRequestDone": return await adminSupporterRequestDone(deps, callerUid, body);
+      case "reportList": return await adminReportList(deps);
+      case "reportDone": return await adminReportDone(deps, callerUid, body);
+      case "supporterSet": return await adminSupporterSet(deps, callerUid, body);
+      case "lotteryRepay": return await adminLotteryRepay(deps, callerUid, body);
+      case "fundBackfill": return await adminFundBackfill(deps, callerUid, body);
       case "transferList": return await adminTransferList(deps);
       case "transferApprove": return await adminTransferApprove(deps, callerUid, body);
       case "transferReject": return await adminTransferReject(deps, callerUid, body);
@@ -644,7 +713,9 @@ async function adminInspectUser(deps, uid) {
       createdAt: userData.createdAt || null,
       lastSeen: userData.lastSeen || null,
       totalBetAmount: typeof userData.totalBetAmount === "number" ? userData.totalBetAmount : null,
-      nameChangedFrom: userData.nameChangedFrom || ""
+      nameChangedFrom: userData.nameChangedFrom || "",
+      guards: userData.guards && typeof userData.guards === "object" ? userData.guards : null,   // 防犯グッズ（週の月曜の日付 → { lv, paid }）。買ったのに消える、の調べ用
+      theftLast: userData.theft && userData.theft.last ? userData.theft.last : null
     } : null,
     auth: summarizeAuthUser(authUser),
     suspended: suspended ? { reason: suspended.reason || "", suspendedAt: suspended.suspendedAt || null } : null,
@@ -979,12 +1050,284 @@ async function adminDeleteUser(deps, callerUid, uid, confirmName) {
   }
 }
 
+/* =========================================================
+   ⭐ ゆうChat サポーター（有料プラン。月額250円・年間2,400円。管理者が、お金なしでサポーターにすることもできる）
+   ・保存：supporters/{uid}（状態・好み）、supporters/_config（最初のサポーターが決まった日）、supporterIndex/all（全員ぶんの目印の一覧）。すべて Worker だけが読み書き（ブラウザからは見えない）
+   ・サポーターかどうかは、ブラウザから書き換えられない（ここだけが決める）。ほかの人に見える目印（名前の横のマーク・名前の色・吹き出しの色）は、一覧（supporterIndex/all）を /supporter の index で配る（Worker のメモリに60秒だけ置く）
+   ・好み（名前の色・吹き出しの色・チャットの背景・確変台の見た目）は、決まった候補の id だけ受け付ける（候補の表は yusupporter.js と同じ。同じであることはテストが確かめる）。ゲームの当たりやすさには関わらない
+   ・最初の1か月（最初のサポーターが決まった日から30日）に加えた人は early（初期サポーター称号）
+   ・App Store の課金の確認は、アプリの公開後に、ここに source "apple" として足す（いまは管理者の操作だけ）
+========================================================= */
+export const SUPPORTER_PRESETS = {
+  nameColor: ["default", "gold", "rose", "red", "orange", "lime", "green", "teal", "sky", "blue", "indigo", "violet", "pink", "brown", "slate", "rainbow"],
+  bubbleColor: ["default", "sky", "mint", "lemon", "peach", "rose", "lavender", "gold", "slate", "night", "sunset", "ocean", "forest"],
+  chatBg: ["default", "cream", "sky", "mint", "rose", "lavender", "night", "dots", "stripes", "grid", "sunset", "ocean", "forest", "aurora", "sakura", "stars"],
+  kakuTheme: ["default", "gold", "neon", "sakura", "ocean", "fire", "forest", "night"],
+  kakuFx: ["default", "confetti", "stars", "coins", "hearts"]
+};
+export const SUPPORTER_EARLY_DAYS = 30;
+const SUPPORTER_DEFAULT_PREFS = Object.fromEntries(Object.keys(SUPPORTER_PRESETS).map((k) => [k, "default"]));
+let supporterIndexCache = null;
+export function resetSupporterCacheForTest() { supporterIndexCache = null; }
+
+/* 好みの入力を確かめる（候補にない id があれば null） */
+export function supporterPrefsClean(input, base = SUPPORTER_DEFAULT_PREFS) {
+  const out = { ...SUPPORTER_DEFAULT_PREFS, ...base };
+  for (const key of Object.keys(SUPPORTER_PRESETS)) {
+    if (input && input[key] !== undefined) {
+      if (typeof input[key] !== "string" || !SUPPORTER_PRESETS[key].includes(input[key])) return null;
+      out[key] = input[key];
+    }
+  }
+  return out;
+}
+const supporterEntry = (doc) => ({ n: String(doc.name || ""), m: 1, nc: doc.prefs?.nameColor || "default", bc: doc.prefs?.bubbleColor || "default", e: doc.early ? 1 : 0 });
+
+/* 一覧（supporterIndex/all）を書き換える。更新時刻の条件つき（同時に別の人が変えていたら、読み直してやり直す） */
+async function supporterIndexMutate(deps, mutate) {
+  const fs = deps.firestore, path = "supporterIndex/all";
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const raw = await fs.getRaw(path);
+    const byUid = { ...((raw ? decodeFields(raw.fields) : {}).byUid || {}) };
+    mutate(byUid);
+    const fields = { byUid, updatedAt: new Date(deps.now()) };
+    try {
+      if (!raw) { if (!(await fs.createIfAbsent(path, fields))) continue; }
+      else await fs.commit([{ update: { name: fs.docName(path), fields: encodeFields(fields) }, updateMask: { fieldPaths: Object.keys(fields) }, currentDocument: { updateTime: raw.updateTime } }]);
+      supporterIndexCache = null;
+      return true;
+    } catch (error) {
+      if (!isRetryableCommitError(error)) throw error;
+    }
+  }
+  return false;
+}
+
+async function supporterLoadIndex(deps) {
+  const now = deps.now();
+  if (supporterIndexCache && now - supporterIndexCache.at < 60000) return supporterIndexCache.byUid;
+  const doc = await deps.firestore.get("supporterIndex/all");
+  const byUid = doc?.byUid && typeof doc.byUid === "object" ? doc.byUid : {};
+  supporterIndexCache = { at: now, byUid };
+  return byUid;
+}
+
+export async function handleSupporterAction(deps, uid, body) {
+  const fs = deps.firestore;
+  const action = body?.action;
+  if (action === "index") return { ok: true, byUid: await supporterLoadIndex(deps) };
+  const mine = await fs.get(`supporters/${uid}`);
+  const active = Boolean(mine && mine.active === true);
+  if (action === "me") {
+    return { ok: true, supporter: active ? { source: mine.source || "admin", since: mine.sinceMs || 0, early: mine.early === true, unlockSeen: Boolean(mine.unlockSeenAt), prefs: { ...SUPPORTER_DEFAULT_PREFS, ...(mine.prefs || {}) } } : null, presets: SUPPORTER_PRESETS };
+  }
+  if (!active) return { status: 403, error: "not_supporter" };
+  if (action === "setPrefs") {
+    const prefs = supporterPrefsClean(body.prefs, mine.prefs || SUPPORTER_DEFAULT_PREFS);
+    if (!prefs) return { status: 400, error: "invalid_prefs" };
+    await fs.set(`supporters/${uid}`, { ...mine, prefs, updatedAt: new Date(deps.now()) });
+    await supporterIndexMutate(deps, (byUid) => { byUid[uid] = supporterEntry({ ...mine, prefs }); });
+    return { ok: true, prefs };
+  }
+  if (action === "unlockSeen") {
+    if (!mine.unlockSeenAt) await fs.set(`supporters/${uid}`, { ...mine, unlockSeenAt: new Date(deps.now()) });
+    return { ok: true };
+  }
+  if (action === "request") {
+    const text = String(body.text || "").trim();
+    if (!text || text.length > 500) return { status: 400, error: "invalid_text" };
+    const slot = Math.floor(deps.now() / 60000);
+    const created = await fs.createIfAbsent(`featureRequests/${uid}_${slot}`, { uid, name: mine.name || "", text, priority: true, createdAt: new Date(deps.now()) });
+    if (!created) return { status: 429, error: "too_fast" };
+    /* 管理者（最上位）に通知：管理者の端末の分だけ（全員の端末は読まない） */
+    sendPushToUids(deps, `request-${uid}_${slot}`, [deps.adminUid], { kind: "request", title: "💬 サポーターの要望", body: truncate(`${mine.name || "だれか"}：${text.replace(/\s+/g, " ")}`, 40), link: "./?open=usermanage", tag: `request-${uid}` }).catch((error) => console.warn("request notify failed", String(error?.message || error).slice(0, 120)));
+    return { ok: true };
+  }
+  if (action === "records") {
+    const me = await transferFindUser(fs, uid, mine.name || "");
+    const user = me ? decodeFields(me.raw.fields) : {};
+    const bets = (await fs.query("raceBets", [["uid", "EQUAL", uid]])).map((b) => b.data).filter((b) => b.settled === true);
+    const wins = bets.filter((b) => b.win === true);
+    return {
+      ok: true,
+      coins: Number(user.coins || 0),
+      slot: { spins: Number(user.slotSpins || 0), wagered: Number(user.slotWagered || 0), kakuSpins: Number(user.slotKakuSpins || 0), kakuWagered: Number(user.slotKakuWagered || 0) },
+      derby: { bets: bets.length, wins: wins.length, wagered: bets.reduce((a, b) => a + Number(b.amount || 0), 0), paid: bets.reduce((a, b) => a + Number(b.payout || 0), 0) }
+    };
+  }
+  return { status: 400, error: "unknown_action" };
+}
+
+/* 決まった人（uid）の端末にだけ通知を送る（同じ logId は1回だけ）。全員の端末を読まない（読み取りが増えない） */
+async function sendPushToUids(deps, logId, uids, data) {
+  const fs = deps.firestore;
+  const list = [...new Set((uids || []).filter((u) => typeof u === "string" && u))];
+  if (!list.length) return { skipped: "no_targets" };
+  if (!(await claimBroadcastLog(deps, logId, data.kind || ""))) return { skipped: "duplicate" };
+  const tokens = await getTokensForUids(fs, list);
+  let sent = 0, failed = 0;
+  await Promise.all(tokens.map(async (token) => {
+    try {
+      const outcome = await deps.sendFcm(token, data);
+      if (outcome.ok) { sent++; return; }
+      failed++;
+      if (outcome.invalidToken) await fs.delete(`fcmTokens/${token}`).catch(() => {});
+    } catch { failed++; }
+  }));
+  return { sent, failed, tokens: tokens.length };
+}
+
+/* 管理者：通報の一覧（対応していないものを新しい順）／「対応した」にする。対応は、管理者が、ユーザー管理（停止・削除）などで行う */
+async function adminReportList(deps) {
+  const docs = await deps.firestore.query("reports", [["status", "EQUAL", "open"]]);
+  const items = docs.map((d) => ({ id: d.id, kind: d.data.kind || "", reporter: d.data.reporterName || "", target: d.data.targetName || "", targetUid: d.data.targetUid || "", reason: d.data.reason || "", note: d.data.note || "", snippet: d.data.snippet || "", at: tsMillis(d.data.createdAt) || 0 })).sort((a, b) => b.at - a.at).slice(0, 100);
+  return { ok: true, reports: items };
+}
+async function adminReportDone(deps, callerUid, body) {
+  const id = String(body?.id || "");
+  if (!/^[A-Za-z0-9_-]{1,300}$/.test(id)) return { status: 400, error: "invalid_id" };
+  const cur = await deps.firestore.get(`reports/${id}`);
+  if (!cur) return { status: 404, error: "not_found" };
+  await deps.firestore.set(`reports/${id}`, { ...cur, status: "done", doneAt: new Date(deps.now()), doneBy: callerUid });
+  return { ok: true };
+}
+
+/* 管理者：サポーターの要望の一覧（読んでいないものを新しい順）／「読んだ」にする */
+async function adminSupporterRequests(deps) {
+  const docs = await deps.firestore.query("featureRequests", []);
+  const items = docs.filter((d) => d.data.done !== true).map((d) => ({ id: d.id, name: d.data.name || "", text: d.data.text || "", priority: d.data.priority === true, at: tsMillis(d.data.createdAt) || 0 })).sort((a, b) => b.at - a.at).slice(0, 100);
+  return { ok: true, requests: items };
+}
+async function adminSupporterRequestDone(deps, callerUid, body) {
+  const id = String(body?.id || "");
+  if (!/^[A-Za-z0-9_-]{1,160}$/.test(id)) return { status: 400, error: "invalid_id" };
+  const cur = await deps.firestore.get(`featureRequests/${id}`);
+  if (!cur) return { status: 404, error: "not_found" };
+  await deps.firestore.set(`featureRequests/${id}`, { ...cur, done: true, doneAt: new Date(deps.now()), doneBy: callerUid });
+  return { ok: true };
+}
+
+/* ⭐ 2026-11-11（水）8:20 に1回だけ、そのときのサポーターへ通知（通知をONにしている端末だけ。OFFの人には届かない）。8:20〜8:30 の毎分に確かめ、送れたら終わり */
+export const SUPPORTER_ANNOUNCE_MS = Date.UTC(2026, 10, 10, 23, 20, 0);   // 2026-11-11 08:20 JST
+const supporterAnnounceDone = new Set();
+export function resetSupporterAnnounceForTest() { supporterAnnounceDone.clear(); }
+export async function runSupporterAnnounceTick(env = {}, scheduledTime = Date.now(), deps = null) {
+  if (scheduledTime < SUPPORTER_ANNOUNCE_MS || scheduledTime >= SUPPORTER_ANNOUNCE_MS + 10 * 60000) return { skipped: "outside" };
+  if (supporterAnnounceDone.has("1")) return { skipped: "done" };
+  const d = { ...(deps || createDefaultDeps(env)), now: () => scheduledTime };
+  const docs = await d.firestore.query("supporters", [["active", "EQUAL", true]]);
+  const uids = docs.map((x) => x.data.uid || x.id);
+  const out = await sendPushToUids(d, "supporter-announce-2026-11-11", uids, { kind: "supporter", title: "⭐ サポーターをアンロックしました", body: "ゆうChatを開いて、サポーターの特典を見てみよう！", link: "./?open=mypage", tag: "supporter-2026-11-11" });
+  supporterAnnounceDone.add("1");
+  return out;
+}
+
+/* 管理者：サポーターの一覧 */
+async function adminSupporterList(deps) {
+  const docs = await deps.firestore.query("supporters", [["active", "EQUAL", true]]);
+  return { ok: true, supporters: docs.map((d) => ({ uid: d.data.uid || d.id, name: d.data.name || "", source: d.data.source || "admin", since: d.data.sinceMs || 0, early: d.data.early === true })).sort((a, b) => a.since - b.since) };
+}
+
+/* 管理者：選んだユーザーを、お金なしでサポーターにする／やめさせる */
+async function adminSupporterSet(deps, callerUid, body) {
+  const fs = deps.firestore, targetUid = String(body?.uid || "");
+  if (!targetUid || targetUid.length > 128 || targetUid.includes("/")) return { status: 400, error: "invalid_uid" };
+  const docs = await findUserDocsByUid(fs, targetUid);
+  if (docs.length < 1) return { status: 404, error: "user_not_found" };
+  /* 同じログイン（uid）に名前が2つ以上ある人（サブアカウント）も、サポーターにできる。サポーターは uid ごと＝どの名前でも同じ。表示用の名前は、指定があればそれ、なければ先頭 */
+  const name = typeof body.name === "string" && docs.some((d) => d.id === body.name) ? body.name : docs[0].id, now = deps.now();
+  const cur = await fs.get(`supporters/${targetUid}`);
+  if (body.on === true) {
+    if (cur && cur.active === true) return { ok: true, name, already: true };
+    await fs.createIfAbsent("supporters/_config", { launchAt: now });
+    const cfg = await fs.get("supporters/_config");
+    const early = now < Number(cfg?.launchAt || now) + SUPPORTER_EARLY_DAYS * 86400000;
+    const doc = { uid: targetUid, name, active: true, source: "admin", sinceMs: cur?.sinceMs || now, early: cur ? cur.early === true : early, prefs: { ...SUPPORTER_DEFAULT_PREFS, ...(cur?.prefs || {}) }, grantedBy: callerUid, updatedAt: new Date(now) };
+    await fs.set(`supporters/${targetUid}`, doc);
+    await supporterIndexMutate(deps, (byUid) => { byUid[targetUid] = supporterEntry(doc); });
+    await writeAuditLog(deps, { type: "supporterSet", byUid: callerUid, targetUid, name, on: true });
+    return { ok: true, name, early: doc.early };
+  }
+  if (cur && cur.active === true) {
+    await fs.set(`supporters/${targetUid}`, { ...cur, active: false, endedAtMs: now, updatedAt: new Date(now) });
+    await supporterIndexMutate(deps, (byUid) => { delete byUid[targetUid]; });
+    await writeAuditLog(deps, { type: "supporterSet", byUid: callerUid, targetUid, name, on: false });
+  }
+  return { ok: true, name, off: true };
+}
+
+/* =========================================================
+   🎟 招待コード（新しく登録する人に必要）
+   ・登録済みの人は、自分のコードを1つ持つ（uid から計算で決まる8文字。作ると inviteCodes/{コード} に書く。使われた回数 uses を数える）
+   ・新しく登録する人は、友達からもらったコードを入力する（redeem）。1つのコードで INVITE_MAX_USES 人まで。1人（uid）につき1回だけ数える
+   ・Firestore のルールには出さない（クライアントからは読み書きできない。Worker だけ）
+   ・登録前のゲストは、コードを作れない（登録済みの書類が要る）。コードを持たない人の登録は、画面側で止める
+========================================================= */
+export const INVITE_MAX_USES = 30;
+const INVITE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+async function inviteCodeFor(deps, uid) {
+  const key = await slotHmacKey(deps.slotSecret);
+  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`invite:${uid}`)));
+  let out = "";
+  for (let i = 0; i < 8; i++) out += INVITE_ALPHABET[sig[i] % INVITE_ALPHABET.length];
+  return out;
+}
+export async function handleInviteAction(deps, uid, body) {
+  const fs = deps.firestore;
+  if (body?.action === "create") {
+    const me = await transferFindUser(fs, uid, typeof body.username === "string" ? body.username : "");
+    if (!me) return { status: 403, error: "not_a_member" };
+    const code = await inviteCodeFor(deps, uid);
+    await fs.createIfAbsent(`inviteCodes/${code}`, { ownerUid: uid, ownerName: me.name, uses: 0, createdAt: new Date(deps.now()) });
+    return { ok: true, code };
+  }
+  if (body?.action === "redeem") {
+    const code = String(body.code || "").trim().toUpperCase();
+    if (!/^[A-Z2-9]{8}$/.test(code)) return { status: 404, error: "invalid_code" };
+    const already = await fs.get(`inviteRedeems/${uid}`);
+    if (already) return { ok: true, ownerName: already.ownerName || "" };
+    const c = await fs.get(`inviteCodes/${code}`);
+    if (!c) return { status: 404, error: "invalid_code" };
+    if (Number(c.uses || 0) >= INVITE_MAX_USES) return { status: 409, error: "code_full" };
+    const claimed = await fs.createIfAbsent(`inviteRedeems/${uid}`, { code, ownerUid: c.ownerUid || "", ownerName: c.ownerName || "", at: new Date(deps.now()) });
+    if (claimed) {
+      await fs.commit([{
+        update: { name: fs.docName(`inviteCodes/${code}`), fields: {} },
+        updateMask: { fieldPaths: [] },
+        updateTransforms: [{ fieldPath: "uses", increment: restInt(1) }],
+        currentDocument: { exists: true }
+      }]);
+    }
+    return { ok: true, ownerName: c.ownerName || "" };
+  }
+  return { status: 400, error: "unknown_action" };
+}
+
+/* 本人によるアカウント削除：管理者の完全削除と同じ（関連データの削除・Authentication の削除・記録）。名前の入力が一致しなければ削除しない。
+   未精算の馬券があれば断る（自動精算のあとに、もう一度）。管理者のアカウントは消せない */
+export async function selfDeleteAccount(deps, uid, body) {
+  if (typeof body?.confirmName !== "string" || !body.confirmName) return { status: 400, error: "confirm_mismatch" };
+  return adminDeleteUser(deps, uid, uid, body.confirmName);
+}
+
 /* ----- 新しいお知らせの通知（管理者がアプリでお知らせを作った直後に呼ぶ）。同じお知らせは1回だけ ----- */
 async function adminNotifyAnnouncement(deps, body) {
   const id = typeof body?.announcementId === "string" ? body.announcementId : "";
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) return { status: 400, error: "invalid_announcement_id" };
   const result = await notifyNewAnnouncement(deps, id);
   return result.status ? result : { ok: true, ...result };
+}
+
+/* すでにあるお知らせのうち、賭けに関係するものに scope:"web"（サイトだけ）を付ける（1回押せばよい。付いているものは触らない） */
+async function adminTagAnnouncements(deps) {
+  const list = await deps.firestore.query("announcements");
+  let tagged = 0;
+  for (const d of list) {
+    if (d.data?.scope === "web" || !isWebOnlyAnnouncement(d.data)) continue;
+    await deps.firestore.update(`announcements/${d.id}`, { scope: "web" });
+    tagged++;
+  }
+  return { ok: true, tagged, total: list.length };
 }
 
 /* 管理者による名前の強制変更のあと、名前が入っているチャット・グループ・友達関係を新しい名前に書き換える。
@@ -1013,6 +1356,115 @@ function readIntegerField(field) {
   if ("integerValue" in field) return Number(field.integerValue);
   if ("doubleValue" in field) return Number(field.doubleValue);
   return NaN;
+}
+
+/* 管理者：確変台の予約チケット（1回ぶん）を配る。1人（uid）か、全員（all: true）。
+   ・チケットは、ゆう番くじ D賞と同じ種類（kaku1）の記録を、持ちもの（bankujiEntries）に足す。使い方・期限・数え方は、くじで当たったチケットと同じ（有効期限は60日）。
+   ・ゆうマートでは売れない（bt）。くじの景品の本数・中身は変えない。
+   ・grantId（1回の操作ごとに、画面が作る印）が同じ操作は、2回目から何もしない（ボタンの押しすぎで二重に配らない）。
+   ・1人1件の書き込み（更新時刻の条件つき。同時に変わったらその人だけ読み直す）。全員の分は、200人ずつ。操作の記録は1件。 */
+const ADMIN_KAKU_TICKET_MAX = 5;
+async function adminGrantKakuTicket(deps, callerUid, uid, body) {
+  const count = body?.count === undefined ? 1 : body.count;
+  if (!Number.isInteger(count) || count < 1 || count > ADMIN_KAKU_TICKET_MAX) return { status: 400, error: "invalid_count" };
+  const grantId = typeof body?.grantId === "string" ? body.grantId : "";
+  if (!/^[A-Za-z0-9_-]{8,64}$/.test(grantId)) return { status: 400, error: "invalid_grant_id" };
+  const all = body?.all === true;
+  if (!all && !UID_PATTERN.test(uid)) return { status: 400, error: "invalid_uid" };
+  const fs = deps.firestore, now = deps.now();
+  const userDocs = all ? await fs.query("users", [], { select: ["uid"] }) : await findUserDocsByUid(fs, uid);
+  const nameByUid = new Map();
+  userDocs.slice().sort((a, b) => (a.id < b.id ? -1 : 1)).forEach((d) => { const u = typeof d.data?.uid === "string" ? d.data.uid : ""; if (u && !d.id.startsWith("_") && !nameByUid.has(u)) nameByUid.set(u, d.id); });
+  if (!all) {
+    if (userDocs.length !== 1) return { status: 409, error: userDocs.length === 0 ? "user_not_found" : "multiple_user_docs" };
+    const record = await fs.get(`userDeletions/${uid}`);
+    if (record && record.status !== "completed") return { status: 409, error: "deletion_in_progress" };
+  }
+  const targets = [...nameByUid.entries()].map(([u, name]) => ({ uid: u, name }));
+  if (!targets.length) return { status: 409, error: "user_not_found" };
+  const grantOne = async (t) => {
+    const path = kakuTicketEntryPath(t.uid);
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const raw = await fs.getRaw(path), d = raw ? decodeFields(raw.fields) : {};
+      const prizes = Array.isArray(d.prizes) ? d.prizes : [];
+      if (prizes.some((r) => r?.g === grantId)) return "already";
+      const top = prizes.reduce((m, r) => Math.max(m, Number(r?.n) || 0), 1000);
+      const added = Array.from({ length: count }, (_, k) => ({ n: top + 1 + k, id: "D", kind: "kaku1", at: now, until: now + BANKUJI.rightDays * 86400000, bt: 1, g: grantId }));
+      const next = [...prizes, ...added];
+      try {
+        await fs.commit([raw
+          ? { update: { name: fs.docName(path), fields: encodeFields({ prizes: next }) }, updateMask: { fieldPaths: ["prizes"] }, currentDocument: { updateTime: raw.updateTime } }
+          : { update: { name: fs.docName(path), fields: encodeFields({ uid: t.uid, name: t.name, round: BANKUJI.round, tickets: [], prizes: next, dayKey: "", dayCount: 0 }) }, currentDocument: { exists: false } }]);
+        return "granted";
+      } catch (error) { if (isRetryableCommitError(error)) continue; throw error; }
+    }
+    return "busy";
+  };
+  const tally = { granted: 0, already: 0, busy: 0 };
+  for (let i = 0; i < targets.length; i += 200) {
+    const results = await Promise.all(targets.slice(i, i + 200).map((t) => grantOne(t)));
+    results.forEach((r) => { tally[r]++; });
+  }
+  if (tally.granted > 0) {
+    const callerDocs = await findUserDocsByUid(fs, callerUid);
+    await writeAuditLog(deps, { type: "grantKakuTicket", byUid: callerUid, byName: callerDocs.length === 1 ? callerDocs[0].id : "", all, targetUid: all ? "" : uid, targetName: all ? "" : targets[0].name, count, users: tally.granted, grantId });
+  }
+  return { ok: true, all, count, name: all ? "" : targets[0].name, ...tally, total: targets.length };
+}
+
+/* 管理者：ゆう番くじの景品（A〜H賞）の取り消し（くじに戻す）。
+   ・list：その景品を持っている人（くじで引いた人）と、ゆうマートに出品中のものを返す。全員の券の書類を1回読む（管理者が押したときだけ）。
+   ・revoke：uid・n（その景品を引いた券の番号）を指定。その景品を持ちものから消し、券の番号を「売れていない」に戻し、景品を箱の残り（left）に戻す。
+     券代（1枚 200 コイン）は、持ち主に返す（refund: false で返さない）。ゆうマートで買った景品（bt）・使った景品・出品中の景品・完売後は取り消せない（先に解決する）。
+     持ちものの書類・くじの書類・持ち主のコイン・操作の記録は、1回の commit（書類は更新時刻の条件つき）。 */
+async function adminBankujiPrize(deps, callerUid, body) {
+  const B = BANKUJI, fs = deps.firestore, prizeId = typeof body?.prizeId === "string" ? body.prizeId : "A";
+  if (!B.prizes.some((p) => p.id === prizeId)) return { status: 400, error: "invalid_prize" };
+  const roundPath = bankujiRoundPath();
+  if (body?.mode !== "revoke") {
+    const [entries, mcur] = await Promise.all([fs.query("bankujiEntries", []), martLoad(deps)]);
+    const holders = [];
+    entries.forEach((e) => { (Array.isArray(e.data.prizes) ? e.data.prizes : []).forEach((r) => { if (r && r.id === prizeId) holders.push({ uid: String(e.data.uid || ""), name: String(e.data.name || ""), n: r.n, at: Number(r.at) || 0, bought: !!r.bt, used: Number(r.used) > 0 }); }); });
+    const listed = mcur.m.L.filter((L) => L.k === "prize" && L.pid === prizeId).map((L) => ({ id: L.i, seller: L.n, sellerUid: L.u, n: L.pz && L.pz.n }));
+    return { ok: true, prizeId, holders, listed };
+  }
+  const uid = typeof body?.uid === "string" ? body.uid : "", n = Number(body?.n), refund = body?.refund !== false;
+  if (!UID_PATTERN.test(uid) || !Number.isInteger(n) || n < 0 || n >= B.pool) return { status: 400, error: "bad_request" };
+  const docs = await findUserDocsByUid(fs, uid);
+  if (docs.length !== 1) return { status: 409, error: docs.length === 0 ? "user_not_found" : "multiple_user_docs" };
+  const name = docs[0].id, entryPath = `bankujiEntries/${B.round}_${uid}`;
+  const mcur = await martLoad(deps);
+  if (mcur.m.L.some((L) => L.k === "prize" && L.pid === prizeId && L.pz && L.pz.n === n)) return { status: 409, error: "listed" };   // ゆうマートに出品中（先に取り下げさせる）
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const [entryRaw, roundRaw] = await Promise.all([fs.getRaw(entryPath), fs.getRaw(roundPath)]);
+    if (!entryRaw || !roundRaw) return { status: 409, error: "not_found" };
+    const entry = decodeFields(entryRaw.fields), round = decodeFields(roundRaw.fields);
+    const prizes = Array.isArray(entry.prizes) ? entry.prizes : [];
+    const rec = prizes.find((r) => r && r.id === prizeId && r.n === n);
+    if (!rec) return { status: 409, error: "not_found" };
+    if (rec.bt) return { status: 409, error: "bought" };
+    if (Number(rec.used) > 0) return { status: 409, error: "used" };
+    if (round.status === "done") return { status: 409, error: "sold_out" };
+    const bits = bankujiBitsOf(round);
+    if (bits[n] !== "1") return { status: 409, error: "ticket_not_sold" };
+    const nextBits = bits.slice(0, n) + "0" + bits.slice(n + 1);
+    const left = { ...bankujiInitialLeft(), ...(round.left && typeof round.left === "object" ? round.left : {}) };
+    delete left.L;
+    left[prizeId] = (Number(left[prizeId]) || 0) + 1;
+    const roundFields = { soldBits: nextBits, sold: Math.max(0, (Number(round.sold) || 0) - 1), left };
+    const entryFields = { prizes: prizes.filter((r) => r !== rec), tickets: (Array.isArray(entry.tickets) ? entry.tickets : []).filter((t) => t !== n) };
+    const writes = [
+      { update: { name: fs.docName(entryPath), fields: encodeFields(entryFields) }, updateMask: { fieldPaths: Object.keys(entryFields) }, currentDocument: { updateTime: entryRaw.updateTime } },
+      { update: { name: fs.docName(roundPath), fields: encodeFields(roundFields) }, updateMask: { fieldPaths: Object.keys(roundFields) }, currentDocument: { updateTime: roundRaw.updateTime } },
+      { update: { name: fs.docName(`adminAuditLogs/${crypto.randomUUID().replace(/-/g, "")}`), fields: encodeFields({ action: "bankujiRevoke", prizeId, ticket: n, targetUid: uid, targetName: name, refund: refund ? B.price : 0, byUid: callerUid, result: "ok" }) }, updateTransforms: [{ fieldPath: "at", setToServerValue: "REQUEST_TIME" }], currentDocument: { exists: false } }
+    ];
+    if (refund) writes.unshift(martIncCoins(deps, name, B.price));
+    try { await fs.commit(writes); }
+    catch (error) { if (isRetryableCommitError(error)) continue; throw error; }
+    lotteryDocCache.delete(roundPath);
+    return { ok: true, prizeId, name, ticket: n, refund: refund ? B.price : 0 };
+  }
+  return { status: 409, error: "busy" };
 }
 
 async function adminAdjustCoins(deps, callerUid, uid, body) {
@@ -1377,8 +1829,8 @@ const DERBY_SERVER_GENERATORS = ["github-actions", "worker"];
    null のあいだは確かめない（Firestore Rules でブラウザからの書き込みを止めるときに日付を入れる） */
 const DERBY_SERVER_RESULTS_FROM = null;
 
-const ECONOMY_ACTIONS = ["bankDeposit", "bankWithdraw", "bankBorrow", "bankRepay", "stockTrade", "loginBonus", "bonus500", "placeBet", "ensureRaceResult", "settleMyBets", "startingCoins", "renameCarry", "syncNameClaim", "transferRequest", "transferCancel", "transferMine", "guardBuy", "theftPush"];
-const ECON_CARRY_FIELDS = ["coins", "bonus500Granted", "bonus500GrantedAt", "totalBetAmount", "bank", "stocks", "lastLoginBonusDate", "lastAnnouncementReadAt", "slotSpins", "slotWagered", "slotKakuSpins", "slotKakuWagered"];
+const ECONOMY_ACTIONS = ["bankDeposit", "bankWithdraw", "bankBorrow", "bankRepay", "stockTrade", "loginBonus", "bonus500", "placeBet", "ensureRaceResult", "settleMyBets", "startingCoins", "renameCarry", "syncNameClaim", "transferRequest", "transferCancel", "transferMine", "guardBuy", "theftPush", "fundInfo"];
+const ECON_CARRY_FIELDS = ["coins", "bonus500Granted", "bonus500GrantedAt", "totalBetAmount", "bank", "stocks", "lastLoginBonusDate", "lastAnnouncementReadAt", "slotSpins", "slotWagered", "slotKakuSpins", "slotKakuWagered", "guards", "theft", "theftPush", "slotKakuSeat", "fundGrant"];
 
 export function jstDateString(ms) {
   return new Date(ms + JST_OFFSET_MS).toISOString().slice(0, 10);
@@ -1773,6 +2225,7 @@ export async function handleEconomyAction(deps, uid, body) {
       case "transferMine": return await transferMine(deps, uid);
       case "guardBuy": return await econGuardBuy(deps, uid, name, body);
       case "theftPush": return await econTheftPush(deps, uid, name, body);
+      case "fundInfo": return await fundInfo(deps, uid, name);
       default: return econError(400, "unknown_action");
     }
   } catch (error) {
@@ -1976,7 +2429,9 @@ async function theftApply(deps, name, day, prices, random) {
       result = { repelled: false, lost: took.taken, lv, kind };
     }
     try {
-      await fs.commit([{ update: { name: fs.docName(`users/${name}`), fields }, updateMask: { fieldPaths: Object.keys(fields) }, currentDocument: { updateTime: raw.updateTime } }]);
+      const writes = [{ update: { name: fs.docName(`users/${name}`), fields }, updateMask: { fieldPaths: Object.keys(fields) }, currentDocument: { updateTime: raw.updateTime } }];
+      if (!result.repelled && result.lost > 0) writes.push(fundDepositWrite(fs, result.lost));   // 盗まれた分は、ゆう基金にたまる（同じ commit なので、盗まれたのに基金に入らない、は起きない）
+      await fs.commit(writes);
     } catch (error) {
       if (!isRetryableCommitError(error)) throw error;
       continue;
@@ -2310,40 +2765,131 @@ async function econSettleMyBets(deps, uid, name, raceId) {
   const poolPayouts = fixed ? null : derbyPoolPayouts((await fs.query("raceBets", [["raceId", "EQUAL", raceId]])).map((b) => ({ id: b.id, ...b.data })), race.resultOrder);
   const settled = [];
   for (const bet of bets) {
-    const data = bet.data;
-    let fields;
-    if (fixed) {
-      const reject = betRejectReason(data, schedule.closeMs);
-      const oddsTenths = derbyTicketOddsTenths(table, data.type, data.horses);
-      const win = !reject && oddsTenths !== null && derbyBetWins(data, race.resultOrder);
-      const payout = win ? derbyFixedPayout(data.amount, oddsTenths) : 0;
-      fields = { settled: true, win, payout, payoutRule: DERBY_FIXED_PAYOUT_RULE, settledOddsTenths: oddsTenths, settledBy: "worker", ...(reject ? { rejectedReason: reject } : {}) };
-    } else {
-      const { win, payout } = poolPayouts[bet.id] || { win: false, payout: 0 };
-      fields = { settled: true, win, payout, settledBy: "worker" };
-    }
-    const payout = fields.payout;
-    const writes = [{
-      update: { name: fs.docName(`raceBets/${bet.id}`), fields: encodeFields(fields) },
-      updateMask: { fieldPaths: Object.keys(fields) },
-      currentDocument: { updateTime: bet.updateTime }
-    }];
-    if (payout > 0) {
-      writes.push({
-        update: { name: fs.docName(`users/${me.name}`), fields: {} },
-        updateMask: { fieldPaths: [] },
-        updateTransforms: [{ fieldPath: "coins", increment: restInt(payout) }],
-        currentDocument: { exists: true }
-      });
-    }
-    try {
-      await fs.commit(writes);
-      settled.push({ betId: bet.id, type: data.type, horses: data.horses, amount: data.amount, win: fields.win, payout, rejected: fields.rejectedReason || null });
-    } catch (error) {
-      if (!isRetryableCommitError(error)) throw error; /* ほかの処理（derby-runner など）が先に精算した */
-    }
+    const out = await derbySettleBet(fs, bet, me.name, { fixed, schedule, table, race, poolPayouts });
+    if (out) settled.push(out);
   }
   return { ok: true, raceId, settled, payoutTotal: settled.reduce((s, b) => s + b.payout, 0) };
+}
+
+/* 1枚の馬券を精算する（払い戻しの計算・馬券の更新・コインの加算は1回の commit）。ほかの処理が先に精算していたら null */
+async function derbySettleBet(fs, bet, userName, { fixed, schedule, table, race, poolPayouts }) {
+  const data = bet.data;
+  let fields;
+  if (fixed) {
+    const reject = betRejectReason(data, schedule.closeMs);
+    const oddsTenths = derbyTicketOddsTenths(table, data.type, data.horses);
+    const win = !reject && oddsTenths !== null && derbyBetWins(data, race.resultOrder);
+    const payout = win ? derbyFixedPayout(data.amount, oddsTenths) : 0;
+    fields = { settled: true, win, payout, payoutRule: DERBY_FIXED_PAYOUT_RULE, settledOddsTenths: oddsTenths, settledBy: "worker", ...(reject ? { rejectedReason: reject } : {}) };
+  } else {
+    const { win, payout } = poolPayouts[bet.id] || { win: false, payout: 0 };
+    fields = { settled: true, win, payout, settledBy: "worker" };
+  }
+  const payout = fields.payout;
+  const writes = [{
+    update: { name: fs.docName(`raceBets/${bet.id}`), fields: encodeFields(fields) },
+    updateMask: { fieldPaths: Object.keys(fields) },
+    currentDocument: { updateTime: bet.updateTime }
+  }];
+  if (payout > 0) {
+    writes.push({
+      update: { name: fs.docName(`users/${userName}`), fields: {} },
+      updateMask: { fieldPaths: [] },
+      updateTransforms: [{ fieldPath: "coins", increment: restInt(payout) }],
+      currentDocument: { exists: true }
+    });
+  }
+  try {
+    await fs.commit(writes);
+    return { betId: bet.id, type: data.type, horses: data.horses, amount: data.amount, win: fields.win, payout, rejected: fields.rejectedReason || null };
+  } catch (error) {
+    if (!isRetryableCommitError(error)) throw error; /* ほかの処理（derby-runner など）が先に精算した */
+    return null;
+  }
+}
+
+/* =========================================================
+   🏇 ゆうダービーの精算を、この Worker が自動で行う（毎分の cron）
+   ・これまでは、GitHub Actions の derby-runner か、その人がアプリを開いたときに精算していた。GitHub の定期実行が来ない日や、アプリを開かない人は、当たってもコインが入らないままになる。
+   ・自動開催の回（11:30・15:02）の発走から、少し遅れた決まった分（2〜10分後は毎分、そのあと15・20・30・45・60・90・120・180・360分後と、12時間後・24時間後・48時間後。済んだ回はメモリに覚えて、もう読まない）に、その回の「未精算の馬券」を探して、
+     結果が無ければ作り（econEnsureRaceResult）、全員ぶんを精算する（1枚ずつ、馬券の更新と払い戻しを1回の commit。二重には払わない）。未精算が無ければ、その回は終わり。
+   ・読み取り：確かめる分に、その回の未精算の馬券だけ。それ以外の分は Firestore に触れない。手動レース（管理者が作る特別レース）は、これまでどおり。
+========================================================= */
+const DERBY_SETTLE_CHECK_MIN = [2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 15, 20, 30, 45, 60, 90, 120, 180, 360, 720, 1440, 2880];
+const derbySettleDone = new Set();
+export function resetDerbySettleForTest() { derbySettleDone.clear(); }
+
+/* その回の未精算の馬券を、全員ぶん精算する。戻り値：{ status: "done" | "skipped", ... } */
+export async function derbySettleAll(deps, raceId) {
+  const fs = deps.firestore, now = deps.now();
+  const schedule = await loadRaceSchedule(fs, raceId);
+  if (!schedule || schedule.cancelled) return { status: "skipped", reason: "no_schedule" };
+  if (now < schedule.raceMs + DERBY_SETTLE_DELAY_MS) return { status: "skipped", reason: "not_ready" };
+  const bets = await fs.query("raceBets", [["raceId", "EQUAL", raceId], ["settled", "EQUAL", false]]);
+  if (!bets.length) return { status: "done", settled: 0, payoutTotal: 0 };
+  const fixed = isFixedOddsRaceId(raceId);
+  if (fixed && !schedule) return { status: "skipped", reason: "invalid_race" };
+  let race = await fs.get(`races/${raceId}`);
+  if (!race || !isTrustedRaceResult(raceId, race)) {
+    if (fixed) { await econEnsureRaceResult(deps, raceId); race = await fs.get(`races/${raceId}`); }
+    if (!race || !isTrustedRaceResult(raceId, race)) return { status: "skipped", reason: "no_result" };
+  }
+  const table = fixed ? derbyOddsTable(raceId) : null;
+  const poolPayouts = fixed ? null : derbyPoolPayouts((await fs.query("raceBets", [["raceId", "EQUAL", raceId]])).map((b) => ({ id: b.id, ...b.data })), race.resultOrder);
+  const owners = new Map();   // uid → users の名前（なければ null）
+  let count = 0, total = 0, skipped = 0;
+  for (const bet of bets) {
+    const uid = bet.data.uid;
+    if (typeof uid !== "string" || !uid) { skipped++; continue; }
+    if (!owners.has(uid)) { const f = await transferFindUser(fs, uid, bet.data.username); owners.set(uid, f ? f.name : null); }
+    const name = owners.get(uid);
+    if (!name) { skipped++; continue; }   // もう居ない人（退会など）
+    const out = await derbySettleBet(fs, bet, name, { fixed, schedule, table, race, poolPayouts });
+    if (out) { count++; total += out.payout; }
+  }
+  console.log(JSON.stringify({ derbySettle: { raceId, settled: count, payoutTotal: total, skipped } }));
+  return { status: "done", settled: count, payoutTotal: total, skipped };
+}
+
+/* 管理者：いますぐ、直近3日の自動開催の回の未精算の馬券を精算する（発走から少し経った回だけ。精算済みは触らない）。回ごとの結果を返す */
+async function adminDerbySettle(deps, callerUid) {
+  const now = deps.now();
+  const races = [];
+  for (let i = 0; i < 3; i++) for (const r of dailyDerbyRaces(jstDateText(now - i * 86400000))) races.push(r);
+  races.sort((a, b) => a.raceAt - b.raceAt);
+  const results = [];
+  for (const r of races) {
+    if (now < r.raceAt) continue;
+    try {
+      const out = await derbySettleAll(deps, r.raceId);
+      if (out.status === "done") derbySettleDone.add(r.raceId);
+      results.push({ raceId: r.raceId, status: out.status, reason: out.reason || null, settled: out.settled || 0, payoutTotal: out.payoutTotal || 0, skipped: out.skipped || 0 });
+    } catch (error) {
+      results.push({ raceId: r.raceId, status: "error", reason: String(error?.message || error).slice(0, 80), settled: 0, payoutTotal: 0, skipped: 0 });
+    }
+  }
+  await writeAuditLog(deps, { type: "derbySettle", byUid: callerUid, count: results.reduce((s, x) => s + x.settled, 0), total: results.reduce((s, x) => s + x.payoutTotal, 0) });
+  return { ok: true, results };
+}
+
+export async function runDerbySettleTick(env = {}, scheduledTime = Date.now(), deps = null) {
+  const today = jstDateText(scheduledTime), yesterday = jstDateText(scheduledTime - 86400000);
+  const due = [];
+  for (const day of [today, yesterday]) {
+    for (const r of dailyDerbyRaces(day)) {
+      if (derbySettleDone.has(r.raceId)) continue;
+      const afterMin = Math.round((scheduledTime - r.raceAt) / 60000);
+      if (DERBY_SETTLE_CHECK_MIN.includes(afterMin)) due.push(r.raceId);
+    }
+  }
+  if (!due.length) return { skipped: "outside" };
+  const d = { ...(deps || createDefaultDeps(env)), now: () => scheduledTime };
+  const out = {};
+  for (const raceId of due) {
+    out[raceId] = await derbySettleAll(d, raceId);
+    if (out[raceId].status === "done") derbySettleDone.add(raceId);
+  }
+  return out;
 }
 
 /* Firestore にデータが1件もない Authentication のユーザー（名前を決める前にやめたゲストなど）だけを消す */
@@ -2576,19 +3122,19 @@ function slotRandomHex(n = 16) {
 }
 
 /* ----- 公開設定（worldConfig/yuslot）。短時間キャッシュしてスピン中の読み取りを避ける ----- */
-let slotConfigCache = { value: null, yacht: false, keshi: false, at: 0 };
-export function resetYuslotCacheForTest() { slotConfigCache = { value: null, yacht: false, keshi: false, at: 0 }; slotSeatsCache = { at: 0, docs: null }; martCache = { at: 0, cur: null }; battleCancelPrefCache.clear(); yachtWeekCache = { at: 0, value: null }; }
-/* 公開設定：ゆうスロ（yuslotPublished）とヨット（yachtPublished）は同じ書類。1回の読み取りで両方わかる */
+let slotConfigCache = { value: null, yacht: false, keshi: false, billiards: false, at: 0 };
+export function resetYuslotCacheForTest() { slotConfigCache = { value: null, yacht: false, keshi: false, billiards: false, at: 0 }; slotSeatsCache = { at: 0, docs: null }; martCache = { at: 0, cur: null }; battleCancelPrefCache.clear(); yachtWeekCache = { at: 0, value: null }; }
+/* 公開設定：ゆうスロ（yuslotPublished）・ヨット（yachtPublished）・消しバト（keshiPublished）・ビリヤード（billiardsPublished）は同じ書類。1回の読み取りで全部わかる */
 async function slotGetConfig(deps, { maxAgeMs = 30000 } = {}) {
   const now = deps.now();
-  if (slotConfigCache.value !== null && now - slotConfigCache.at < maxAgeMs) return { published: slotConfigCache.value, yacht: slotConfigCache.yacht, keshi: slotConfigCache.keshi };
+  if (slotConfigCache.value !== null && now - slotConfigCache.at < maxAgeMs) return { published: slotConfigCache.value, yacht: slotConfigCache.yacht, keshi: slotConfigCache.keshi, billiards: slotConfigCache.billiards };
   try {
     const doc = await deps.firestore.get("worldConfig/yuslot");
-    slotConfigCache = { value: doc?.yuslotPublished === true, yacht: doc?.yachtPublished === true, keshi: doc?.keshiPublished === true, at: now };
-    return { published: slotConfigCache.value, yacht: slotConfigCache.yacht, keshi: slotConfigCache.keshi };
+    slotConfigCache = { value: doc?.yuslotPublished === true, yacht: doc?.yachtPublished === true, keshi: doc?.keshiPublished === true, billiards: doc?.billiardsPublished === true, at: now };
+    return { published: slotConfigCache.value, yacht: slotConfigCache.yacht, keshi: slotConfigCache.keshi, billiards: slotConfigCache.billiards };
   } catch (error) {
     console.warn("yuslot config read failed", String(error?.message || error).slice(0, 120));
-    return { published: false, yacht: false, keshi: false }; // 取得失敗は非公開扱い
+    return { published: false, yacht: false, keshi: false, billiards: false }; // 取得失敗は非公開扱い
   }
 }
 async function slotGetPublished(deps, opts) { return (await slotGetConfig(deps, opts)).published; }
@@ -2610,6 +3156,7 @@ export async function handleYuslotAction(deps, uid, body) {
       case "lotteryBuy": return await lotteryBuy(deps, uid, body);
       case "lotterySetPublished": return await lotterySetPublished(deps, uid, body);
       case "bankujiStatus": return await bankujiStatus(deps, uid, body);
+      case "bankujiLeft": return await bankujiLeft(deps);
       case "bankujiBuy": return await bankujiBuy(deps, uid, body);
       case "bankujiApply": return await bankujiApply(deps, uid, body);
       case "bankujiSetPaused": return await bankujiSetPaused(deps, uid, body);
@@ -2618,6 +3165,8 @@ export async function handleYuslotAction(deps, uid, body) {
       case "kakuApply": return await kakuApply(deps, uid, body);
       case "kakuTicketInfo": return await kakuTicketInfo(deps, uid);
       case "kakuTicketUse": return await kakuTicketUse(deps, uid, body);
+      case "kakuMoveInfo": return await kakuMoveInfo(deps, uid, body);
+      case "kakuMove": return await kakuMove(deps, uid, body);
       // 先着は、ゲーム（battle*）を通らないと買えない（kakuQuick を直接呼ぶ入口はない）
       case "battleStatus": return await battleStatus(deps, uid, body);
       case "battleStart": return await battleStart(deps, uid, body);
@@ -2637,6 +3186,9 @@ export async function handleYuslotAction(deps, uid, body) {
       case "keshiBuy": return await keshiBuy(deps, uid, body);
       case "keshiEquip": return await keshiEquip(deps, uid, body);
       case "keshiBuyMany": return await keshiBuyMany(deps, uid, body);
+      case "keshiName": return await keshiName(deps, uid, body);
+      case "keshiBelt": return await keshiBelt(deps, uid, body);
+      case "keshiBeltBuy": return await keshiBeltBuy(deps, uid, body);
       case "martStatus": return await martStatus(deps, uid);
       case "martMine": return await martMine(deps, uid, body);
       case "martList": return await martList(deps, uid, body);
@@ -2644,6 +3196,9 @@ export async function handleYuslotAction(deps, uid, body) {
       case "martCancel": return await martCancel(deps, uid, body);
       case "martBuy": return await martBuy(deps, uid, body);
       case "martBid": return await martBid(deps, uid, body);
+      case "martComments": return await martComments(deps, uid, body);
+      case "martCommentPost": return await martCommentPost(deps, uid, body);
+      case "martCommentDelete": return await martCommentDelete(deps, uid, body);
       case "martNegotiate": return await martNegotiate(deps, uid, body);
       case "martOffer": return await martOffer(deps, uid, body);
       case "martAnswer": return await martAnswer(deps, uid, body);
@@ -2657,6 +3212,9 @@ export async function handleYuslotAction(deps, uid, body) {
       case "keshiRoomStart": return await keshiRoomStart(deps, uid, body);
       case "keshiRoomFlick": return await keshiRoomFlick(deps, uid, body);
       case "keshiRoomTimeout": return await keshiRoomTimeout(deps, uid, body);
+      case "billiardsRoomStart": return await billiardsRoomStart(deps, uid, body);
+      case "billiardsRoomShoot": return await billiardsRoomShoot(deps, uid, body);
+      case "billiardsRoomTimeout": return await billiardsRoomTimeout(deps, uid, body);
       case "kakuGetNotify": return { ok: true, prefs: await kakuGetNotify(deps, uid) };
       case "kakuSetNotify": return await kakuSetNotify(deps, uid, body);
       default: return { status: 400, error: "unknown_action" };
@@ -2667,9 +3225,14 @@ export async function handleYuslotAction(deps, uid, body) {
   }
 }
 
+/* 🎱 ビリヤードは、公開されたら、全員が遊べる（以前は、ゆうChatサポーター限定だった）。公開前は、最上位管理者だけ */
+async function billiardsAllowed(deps, uid, published) {
+  if (slotIsTopAdmin(deps, uid)) return true;
+  return published === true;
+}
 async function yuslotConfig(deps, uid) {
-  const { published, yacht, keshi } = await slotGetConfig(deps);
-  return { ok: true, published, yachtPublished: yacht, keshiPublished: keshi, isTopAdmin: slotIsTopAdmin(deps, uid), open: slotBusinessOpen(deps.now()), serverNowMs: deps.now(), day: slotBusinessDay(deps.now()) };
+  const { published, yacht, keshi, billiards } = await slotGetConfig(deps);
+  return { ok: true, published, yachtPublished: yacht, keshiPublished: keshi, billiardsPublished: billiards, billiardsAllowed: await billiardsAllowed(deps, uid, billiards), isTopAdmin: slotIsTopAdmin(deps, uid), open: slotBusinessOpen(deps.now()), serverNowMs: deps.now(), day: slotBusinessDay(deps.now()) };
 }
 
 async function yuslotSetConfig(deps, uid, body) {
@@ -2677,21 +3240,24 @@ async function yuslotSetConfig(deps, uid, body) {
   const cur = await slotGetConfig(deps, { maxAgeMs: 0 });
   const fields = { updatedAtMs: { integerValue: String(deps.now()) }, updatedByUid: { stringValue: uid } };
   const mask = ["updatedAtMs", "updatedByUid"];
-  let { published, yacht, keshi } = cur;
+  let { published, yacht, keshi, billiards } = cur;
   if (typeof body?.yachtPublished === "boolean") { yacht = body.yachtPublished; fields.yachtPublished = { booleanValue: yacht }; mask.push("yachtPublished"); }
   if (typeof body?.keshiPublished === "boolean") { keshi = body.keshiPublished; fields.keshiPublished = { booleanValue: keshi }; mask.push("keshiPublished"); }
-  if (typeof body?.published === "boolean" || (typeof body?.yachtPublished !== "boolean" && typeof body?.keshiPublished !== "boolean")) { published = body?.published === true; fields.yuslotPublished = { booleanValue: published }; mask.push("yuslotPublished"); }
+  if (typeof body?.billiardsPublished === "boolean") { billiards = body.billiardsPublished; fields.billiardsPublished = { booleanValue: billiards }; mask.push("billiardsPublished"); }
+  if (typeof body?.published === "boolean" || (typeof body?.yachtPublished !== "boolean" && typeof body?.keshiPublished !== "boolean" && typeof body?.billiardsPublished !== "boolean")) { published = body?.published === true; fields.yuslotPublished = { booleanValue: published }; mask.push("yuslotPublished"); }
   await deps.firestore.commit([{ update: { name: deps.firestore.docName("worldConfig/yuslot"), fields }, updateMask: { fieldPaths: mask } }]);
-  slotConfigCache = { value: published, yacht, keshi, at: deps.now() };
-  return { ok: true, published, yachtPublished: yacht, keshiPublished: keshi };
+  slotConfigCache = { value: published, yacht, keshi, billiards, at: deps.now() };
+  return { ok: true, published, yachtPublished: yacht, keshiPublished: keshi, billiardsPublished: billiards };
 }
 
 /* ----- 🗓 予約公開 -----
    ・決まった時刻（その時刻から30分の間の cron）に、worldConfig/yuslot の公開スイッチ（ヨット・消しバト）を入れる。
    ・1回だけ：実行した印（scheduledPublish.{id}）を同じ書類に残すので、そのあと管理者が非公開に戻しても、入れ直さない。何回呼んでも、同じ予約は1度だけ。
    ・予約の時刻の前後30分以外は Firestore に触れない。 */
+export const BILLIARDS_LAUNCH_MS = Date.UTC(2026, 10, 11, 1, 50, 0);   // 2026-11-11（水）10:50 JST：ビリヤードを公開して、お知らせを流す
 const SCHEDULED_PUBLISH = [
-  { id: "20261023-1000", atMs: Date.UTC(2026, 9, 23, 10, 0) - 9 * 3600000, flags: ["yachtPublished", "keshiPublished"] }   // 2026-10-23（金）10:00 JST：ヨット・消しバトを公開
+  { id: "20261023-1000", atMs: Date.UTC(2026, 9, 23, 10, 0) - 9 * 3600000, flags: ["yachtPublished", "keshiPublished"] },   // 2026-10-23（金）10:00 JST：ヨット・消しバトを公開
+  { id: "20261111-billiards", atMs: BILLIARDS_LAUNCH_MS, flags: ["billiardsPublished"] }   // ビリヤードを公開
 ];
 const scheduledPublishDone = new Set();
 export function resetScheduledPublishForTest() { scheduledPublishDone.clear(); }
@@ -2712,9 +3278,396 @@ export async function runScheduledPublishTick(env = {}, scheduledTime = Date.now
       await fs.commit([{ update: { name: fs.docName("worldConfig/yuslot"), fields: encodeFields(fields) }, updateMask: { fieldPaths: Object.keys(fields) }, currentDocument: raw ? { updateTime: raw.updateTime } : { exists: false } }]);
     } catch (error) { if (isRetryableCommitError(error)) continue; throw error; }
     todo.forEach((x) => { scheduledPublishDone.add(x.id); ran.push(x.id); });
-    slotConfigCache = { value: null, yacht: false, keshi: false, at: 0 };   // 公開の状態を、すぐ読み直す
+    slotConfigCache = { value: null, yacht: false, keshi: false, billiards: false, at: 0 };   // 公開の状態を、すぐ読み直す
   }
   return { ran };
+}
+
+/* 🎱 ビリヤードの公開のお知らせ：公開と同じ時刻の30分のあいだに、1回だけ。お知らせ（announcements）を作り（同じ番号は2回作らない）、通知を全員へ（同じお知らせは1回だけ送る）。それ以外の分は Firestore に触れずにすぐ戻る */
+export const BILLIARDS_ANNOUNCE_ID = "billiards-launch-20261111";
+const billiardsAnnounceDone = new Set();
+export function resetBilliardsAnnounceForTest() { billiardsAnnounceDone.clear(); }
+export async function runBilliardsAnnounceTick(env = {}, scheduledTime = Date.now(), deps = null) {
+  if (scheduledTime < BILLIARDS_LAUNCH_MS || scheduledTime >= BILLIARDS_LAUNCH_MS + 30 * 60000) return { skipped: "outside" };
+  if (billiardsAnnounceDone.has("1")) return { skipped: "done" };
+  const d = { ...(deps || createDefaultDeps(env)), now: () => scheduledTime };
+  await d.firestore.createIfAbsent(`announcements/${BILLIARDS_ANNOUNCE_ID}`, {
+    title: "🎱 ゆうワールドに「ビリヤード」が登場！（サポーター限定）",
+    body: "ゆうワールドにビリヤードが登場しました。ゆうChatサポーター限定で遊べます。\n\n・8ボール／9ボールを、CPU（かんたん・ふつう・つよい）と対戦できます\n・友達とのルーム対戦もできます（ゲームの部屋から「ビリヤード」を選んでね）\n・1人で、15個の球を少ない打数で全部落とす練習もできます\n・押し・引き・左右のひねりを使えます\n\nコインは一切使いません（賭け・賞金なし）。気軽に遊んでね！",
+    createdAt: new Date(scheduledTime), updatedAt: new Date(scheduledTime), createdByUid: "system", createdByName: "ゆうChat"
+  });
+  const out = await notifyNewAnnouncement(d, BILLIARDS_ANNOUNCE_ID);
+  billiardsAnnounceDone.add("1");
+  return out;
+}
+
+/* =========================================================
+   📸 YuSnap（1日1回の写真。内部の名前は yureal のまま）
+   ・毎日 9:00〜15:00（日本時間）のどこかで、決まった時刻に通知。その時刻から3分以内に撮るのが「ちょうどいい」投稿、それより遅いと「○分遅れ」と出る。
+     時刻は、日付から決まる計算（乱数なし・Firestore に保存しない）。通知は、決まった分の5分間だけ Firestore に触れる。
+   ・写真は、友達だけが見られる。自分がその日の写真を投稿するまでは、友達のその日の写真は見えない（きのうの分は見える）。
+   ・写真が見えるのは、きょうと、「きょうの通知の時刻まで」のきのう。その日に自分も投稿したときだけ、友達のその日の写真が見える。きょうの通知を出すとき、きのうまでの分を消す（毎日 3:10〜3:20 にも、2〜3日前の分を消す）。写真の本体は別の書類（yurealImages）に分けて、一覧では写真を読まない。
+   ・保存：yurealPosts/{日付}_{uid}（名前・時刻・遅れ・ひとこと・リアクション）、yurealImages/{日付}_{uid}（写真）、worldConfig/yureal（公開の状態）。すべて Worker だけが読み書き
+   ・公開：worldConfig/yureal の published（最上位管理者だけが切り替える）。公開前は、最上位管理者だけが使える（通知も最上位管理者にだけ）。
+========================================================= */
+const YUREAL_START_H = 9, YUREAL_END_H = 15;
+export const YUREAL_WINDOW_MS = 3 * 60000;
+const YUREAL_NOTIFY_SPAN_MS = 5 * 60000;
+const YUREAL_IMG_MAX = 220000;   // 写真（base64の文字数）。画面で小さく縮めてから送る
+/* リアクション：好きな絵文字を、1つだけ（文字・数字・記号・2つ以上は不可）。画面側（yureal.js）にも同じ判定がある */
+const YUREAL_EMOJI_RE = /^(?:\p{Extended_Pictographic}[\uFE0F\u{1F3FB}-\u{1F3FF}]?(?:\u200D\p{Extended_Pictographic}[\uFE0F\u{1F3FB}-\u{1F3FF}]?)*|\p{Regional_Indicator}{2})$/u;
+export const isEmojiReaction = (s) => typeof s === "string" && s.length > 0 && s.length <= 16 && YUREAL_EMOJI_RE.test(s);   // リアクション：絵文字をタップして送る（1つの投稿に1人1個だけ。コメントはなし）
+const jstDateKey = (ms) => new Date(ms + 9 * 3600000).toISOString().slice(0, 10).replace(/-/g, "");
+const jstDayStartMs = (key) => Date.UTC(Number(key.slice(0, 4)), Number(key.slice(4, 6)) - 1, Number(key.slice(6, 8))) - 9 * 3600000;
+export const yurealDateKey = jstDateKey;
+/* その日の通知の時刻（日付から決まる。9:00 以上 15:00 より前） */
+const YUREAL_FIXED = { "20261111": 14 * 60 + 40, "20261113": 13 * 60 + 57 };   // 決めた日だけ、時刻を決めてある（日本時間の0:00からの分）。ほかの日は、ランダム
+export function yurealTimeFor(dateKey) {
+  if (YUREAL_FIXED[dateKey] !== undefined) return jstDayStartMs(dateKey) + YUREAL_FIXED[dateKey] * 60000;
+  let h = 2166136261;
+  for (const ch of `yureal:${dateKey}`) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; }
+  const span = (YUREAL_END_H - YUREAL_START_H) * 60;
+  return jstDayStartMs(dateKey) + (YUREAL_START_H * 60 + (h % span)) * 60000;
+}
+let yurealCfgCache = { at: 0, published: false };
+export function resetYurealCacheForTest() { yurealCfgCache = { at: 0, published: false }; yurealFriendsCache.clear(); }
+async function yurealPublished(deps) {
+  const now = deps.now();
+  if (yurealCfgCache.at && now - yurealCfgCache.at < 60000) return yurealCfgCache.published;
+  let published = false;
+  try { published = (await deps.firestore.get("worldConfig/yureal"))?.published === true; } catch { published = false; }
+  yurealCfgCache = { at: now, published };
+  return published;
+}
+const yurealAllowed = async (deps, uid) => slotIsTopAdmin(deps, uid) || (await yurealPublished(deps));
+const yurealFriendsCache = new Map();
+async function yurealFriendUids(deps, uid) {
+  const now = deps.now(), hit = yurealFriendsCache.get(uid);
+  if (hit && now - hit.at < 600000) return hit.uids;
+  const [a, b] = await Promise.all([deps.firestore.query("friends", [["user1Uid", "EQUAL", uid]]), deps.firestore.query("friends", [["user2Uid", "EQUAL", uid]])]);
+  const uids = [...new Set([...a.map((d) => d.data.user2Uid), ...b.map((d) => d.data.user1Uid)].filter((u) => typeof u === "string" && u && u !== uid))];
+  yurealFriendsCache.set(uid, { at: now, uids });
+  return uids;
+}
+const YUREAL_ID = /^\d{8}_[A-Za-z0-9_-]{1,128}$/;
+const yurealView = (d, me, id) => {
+  const rc = {}; let mine = "";
+  for (const [u, e] of Object.entries(d.reactions || {})) { rc[e] = (rc[e] || 0) + 1; if (u === me) mine = e; }
+  return { id, uid: d.uid, name: d.name || "", date: d.date, at: d.at, lateMin: d.lateMin || 0, caption: d.caption || "", mine: d.uid === me, reactions: rc, myReaction: mine };
+};
+/* 不適切なことばの自動チェック（YuSnap のひとこと）。一覧は、画面側の yungwords.js と同じ（test/ngwords.test.mjs が同じかを確かめる） */
+// NG-LIST-BEGIN
+const NG_JA = ["死ね", "しねよ", "殺す", "殺せ", "殺して", "ころす", "ころせ", "ころして", "ぶっころ", "自殺しろ", "じさつしろ", "消えろ", "きえろ", "くたばれ", "きちがい", "気違い", "がいじ", "ガイジ", "かたわ", "れいぷ", "強姦", "ごうかん", "ちんこ", "ちんぽ", "まんこ", "うんこまん", "ふぇら", "ぱいずり", "ちょんこ", "にがー"];
+const NG_EN = ["fuck", "fucking", "shit", "bitch", "cunt", "nigger", "nigga", "rape", "rapist", "kys", "kill yourself"];
+// NG-LIST-END
+const NG_EN_RE = new RegExp(`(^|[^a-z])(${NG_EN.map((w) => w.replace(/ /g, "[^a-z]*")).join("|")})([^a-z]|$)`);
+const ngNormalize = (s) => String(s || "").normalize("NFKC").toLowerCase()
+  .replace(/[\u30a1-\u30f6]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60))
+  .replace(/[\s\u200b・ー\-_.,!?~、。「」『』（）()\[\]*/\\|]+/g, "");
+const NG_JA_NORM = NG_JA.map(ngNormalize);
+export function isNgText(text) {
+  const t = String(text || "");
+  if (!t) return false;
+  const n = ngNormalize(t);
+  return NG_JA_NORM.some((w) => w && n.includes(w)) || NG_EN_RE.test(t.normalize("NFKC").toLowerCase());
+}
+
+export async function handleYurealAction(deps, uid, body) {
+  const action = typeof body?.action === "string" ? body.action : "";
+  const fs = deps.firestore, now = deps.now();
+  try {
+    const admin = slotIsTopAdmin(deps, uid);
+    const published = await yurealPublished(deps);
+    if (action === "config") {
+      const today = jstDateKey(now), at = yurealTimeFor(today), ok = admin || published;
+      return { ok: true, allowed: ok, published, isAdmin: admin, today, serverNowMs: now, windowMs: YUREAL_WINDOW_MS, ...(ok && (now >= at || admin) ? { atMs: at } : {}) };
+    }
+    if (action === "setPublished") {
+      if (!admin) return { status: 403, error: "not_top_admin" };
+      const next = body?.published === true;
+      await fs.set("worldConfig/yureal", { ...((await fs.get("worldConfig/yureal")) || {}), published: next, updatedAt: new Date(now) });   // launched（予約公開の済み印）は残す
+      yurealCfgCache = { at: now, published: next };
+      return { ok: true, published: next };
+    }
+    if (!admin && !published) return { status: 403, error: "not_published" };
+    const today = jstDateKey(now);
+    if (action === "post") {
+      const me = await loadMyUser(fs, uid, body?.username);   // 名前を読むのは、投稿とコメントのときだけ
+      if (me.error) return me.error;
+      const img = typeof body?.img === "string" ? body.img : "";
+      if (!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(img) || img.length > YUREAL_IMG_MAX) return { status: 400, error: "bad_image" };
+      const caption = String(body?.caption || "").trim().slice(0, 40);
+      if (/https?:|www\./i.test(caption)) return { status: 400, error: "bad_caption" };
+      if (isNgText(caption)) return { status: 400, error: "ng_word" };
+      const at = yurealTimeFor(today), test = admin && body?.test === true;
+      if (now < at && !test) return { status: 409, error: "not_yet" };
+      const id = `${today}_${uid}`;
+      const lateMin = now <= at + YUREAL_WINDOW_MS ? 0 : Math.ceil((now - at - YUREAL_WINDOW_MS) / 60000);
+      const meta = { uid, name: me.name, date: today, at: now, lateMin, caption, reactions: {} };
+      if (!test && (await fs.get(`yurealPosts/${id}`))) return { status: 409, error: "already_posted" };
+      const writes = [
+        { update: { name: fs.docName(`yurealPosts/${id}`), fields: encodeFields(meta) } },
+        { update: { name: fs.docName(`yurealImages/${id}`), fields: encodeFields({ img, uid, date: today }) } }
+      ];
+      await fs.commit(writes);
+      yurealFriendsCache.delete(uid);
+      return { ok: true, id, lateMin };
+    }
+    const friends = await yurealFriendUids(deps, uid);
+    if (action === "feed") {
+      const uids = [uid, ...friends];
+      const rows = [];
+      for (let i = 0; i < uids.length; i += FIRESTORE_IN_LIMIT) rows.push(...(await fs.queryIn("yurealPosts", "uid", uids.slice(i, i + FIRESTORE_IN_LIMIT))));
+      const yesterday = jstDateKey(now - 24 * 3600000);
+      const dayVisible = (date) => date === today || (date === yesterday && now < yurealTimeFor(today));   // きのうの分は、きょうの通知の時刻まで（その時刻で、きえる）
+      const posted = rows.some((r) => r.uid === uid && r.date === today);
+      const mineOn = (date) => rows.some((r) => r.uid === uid && r.date === date);   // 友達の写真は、その日に自分も投稿したときだけ見える
+      const items = rows.filter((r) => dayVisible(r.date) && (r.uid === uid || mineOn(r.date))).sort((a, b) => b.at - a.at).map((r) => yurealView(r, uid, r.id));
+      /* 自分が投稿していない日の友達の投稿：写真・ひとこと・リアクションは出さず、「だれが投稿したか」（名前と日）だけ見せる */
+      const locked = rows.filter((r) => dayVisible(r.date) && r.uid !== uid && !mineOn(r.date)).sort((a, b) => b.at - a.at).map((r) => ({ name: String(r.name || ""), date: r.date }));
+      return { ok: true, today, posted, hidden: locked.length > 0, locked, items, serverNowMs: now };
+    }
+    const id = String(body?.id || "");
+    if (!YUREAL_ID.test(id)) return { status: 400, error: "bad_request" };
+    const ownerUid = id.slice(9);
+    if (ownerUid !== uid && !friends.includes(ownerUid) && !admin) return { status: 403, error: "not_friend" };
+    const date = id.slice(0, 8);
+    const yesterdayKey = jstDateKey(now - 24 * 3600000);
+    if (date !== today && !(date === yesterdayKey && now < yurealTimeFor(today))) return { status: 404, error: "gone" };   // 次の日の通知の時刻をすぎた写真は、見られない
+    if (action === "photo") {
+      if (ownerUid !== uid && !(await fs.get(`yurealPosts/${date}_${uid}`))) return { status: 403, error: "post_first" };
+      const doc = await fs.get(`yurealImages/${id}`);
+      return doc ? { ok: true, img: doc.img } : { status: 404, error: "gone" };
+    }
+    if (action === "deletePost") {
+      if (ownerUid !== uid && !admin) return { status: 403, error: "not_owner" };
+      await fs.delete(`yurealPosts/${id}`); await fs.delete(`yurealImages/${id}`);
+      return { ok: true };
+    }
+    if (action === "react") {
+      if (ownerUid !== uid && !(await fs.get(`yurealPosts/${date}_${uid}`))) return { status: 403, error: "post_first" };
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const raw = await fs.getRaw(`yurealPosts/${id}`);
+        if (!raw) return { status: 404, error: "gone" };
+        const d = decodeFields(raw.fields);
+        const emoji = String(body?.emoji || "");
+        if (!isEmojiReaction(emoji)) return { status: 400, error: "bad_emoji" };
+        const reactions = { ...(d.reactions || {}) };
+        if (reactions[uid]) return { status: 409, error: "already_reacted" };   // 1つの投稿に、リアクションは1人1個だけ（あとから変えたり、外したりはできない）
+        reactions[uid] = emoji;
+        const fields = { reactions };
+        try {
+          await fs.commit([{ update: { name: fs.docName(`yurealPosts/${id}`), fields: encodeFields(fields) }, updateMask: { fieldPaths: Object.keys(fields) }, currentDocument: { updateTime: raw.updateTime } }]);
+          return { ok: true, item: yurealView({ ...d, ...fields }, uid, id) };
+        } catch (error) { if (!isRetryableCommitError(error)) throw error; }
+      }
+      return { status: 409, error: "busy" };
+    }
+    return { status: 400, error: "unknown_action" };
+  } catch (error) {
+    console.error("yureal error", String(error?.message || error).slice(0, 300));
+    return { status: 500, error: "internal_error" };
+  }
+}
+/* 📸 YuSnap の公開とお知らせ：決まった時刻から30分のあいだに、1回だけ。公開のスイッチを入れ（あとから管理者が非公開に戻しても、入れ直さない）、お知らせを作り（同じ番号は2回作らない）、通知を全員へ（同じお知らせは1回だけ）。それ以外の分は Firestore に触れずにすぐ戻る */
+export const YUREAL_LAUNCH_MS = Date.UTC(2026, 10, 11, 4, 16, 0);
+export const YUREAL_ANNOUNCE_ID = "yureal-launch-20261111";
+const yurealLaunchDone = new Set();
+export function resetYurealLaunchForTest() { yurealLaunchDone.clear(); }
+export async function runYurealLaunchTick(env = {}, scheduledTime = Date.now(), deps = null) {
+  if (scheduledTime < YUREAL_LAUNCH_MS || scheduledTime >= YUREAL_LAUNCH_MS + 30 * 60000) return { skipped: "outside" };
+  if (yurealLaunchDone.has("1")) return { skipped: "done" };
+  const d = { ...(deps || createDefaultDeps(env)), now: () => scheduledTime };
+  const cur = (await d.firestore.get("worldConfig/yureal")) || {};
+  if (cur.launched !== true) { await d.firestore.set("worldConfig/yureal", { ...cur, published: true, launched: true, updatedAt: new Date(scheduledTime) }); yurealCfgCache = { at: 0, published: false }; }
+  await d.firestore.createIfAbsent(`announcements/${YUREAL_ANNOUNCE_ID}`, {
+    title: "📸 YuSnap（ベータ版）を始めました！",
+    body: "1日1回の写真「YuSnap」を、ベータ版として始めました。\n\n・毎日、どこかの時刻に通知が届きます（通知をONにしている人）\n・通知から3分以内に、内カメラで「いまの様子」を撮って投稿しよう（遅れても投稿できます）\n・友達だけに見えます。自分が投稿するまで、友達のきょうの写真は見えません\n・絵文字をタップしてリアクションできます（1つの投稿に1個）\n・写真は2日で消えます\n\nベータ版なので、うまく動かないところがあるかもしれません。気づいたことがあれば教えてね。タブの「YuSnap β」から開けます。",
+    createdAt: new Date(scheduledTime), updatedAt: new Date(scheduledTime), createdByUid: "system", createdByName: "ゆうChat"
+  });
+  const out = await notifyNewAnnouncement(d, YUREAL_ANNOUNCE_ID);
+  yurealLaunchDone.add("1");
+  return out;
+}
+
+/* 毎分の確認：決まった時刻の5分間だけ通知（公開前は最上位管理者にだけ）。3:10〜3:20 に、2日より古い分を消す。それ以外の分は Firestore に触れずにすぐ戻る */
+const yurealTickDone = new Set();
+export function resetYurealTickForTest() { yurealTickDone.clear(); }
+export async function runYurealTick(env = {}, scheduledTime = Date.now(), deps = null) {
+  const today = jstDateKey(scheduledTime), at = yurealTimeFor(today);
+  const jstMin = Math.floor(((scheduledTime + 9 * 3600000) % 86400000) / 60000);
+  const notifyNow = scheduledTime >= at && scheduledTime < at + YUREAL_NOTIFY_SPAN_MS && !yurealTickDone.has(`n${today}`);
+  const pruneNow = jstMin >= 190 && jstMin < 200 && !yurealTickDone.has(`p${today}`);
+  if (!notifyNow && !pruneNow) return { skipped: "outside" };
+  const d = { ...(deps || createDefaultDeps(env)), now: () => scheduledTime };
+  const out = {};
+  if (notifyNow) {
+    yurealTickDone.add(`n${today}`);
+    const data = { kind: "yureal", title: "📸 YuSnap の時間です！", body: "3分以内に、いまを撮って送ろう", link: "./?open=yureal", tag: `yureal-${today}` };
+    yurealCfgCache = { at: 0, published: false };
+    out.notify = (await yurealPublished(d)) ? await sendBroadcastNotification(d, `yureal-${today}`, data) : await sendPushToUids(d, `yureal-${today}`, d.adminUid ? [d.adminUid] : [], data);
+    /* きょうの通知を出したので、きのうまでの写真を消す（見えるのは、きょうの通知の時刻まで） */
+    let gone = 0;
+    for (const back of [1, 2]) {
+      const key = jstDateKey(scheduledTime - back * 24 * 3600000);
+      for (const row of await d.firestore.query("yurealPosts", [["date", "EQUAL", key]], { select: ["uid"] })) { await d.firestore.delete(`yurealPosts/${row.id}`); await d.firestore.delete(`yurealImages/${row.id}`); gone++; }
+    }
+    out.expired = gone;
+  }
+  if (pruneNow) {
+    yurealTickDone.add(`p${today}`);
+    let n = 0;
+    for (const back of [2, 3]) {
+      const key = jstDateKey(scheduledTime - back * 24 * 3600000);
+      for (const row of await d.firestore.query("yurealPosts", [["date", "EQUAL", key]], { select: ["uid"] })) { await d.firestore.delete(`yurealPosts/${row.id}`); await d.firestore.delete(`yurealImages/${row.id}`); n++; }
+    }
+    out.pruned = n;
+  }
+  return out;
+}
+
+/* =========================================================
+   👥 友達申請（名前を入れるだけで友達になれて危険だったので、相手の承認が必要にした）
+   ・申請（request）：相手の名前を入れる。相手が承認（respond）するまで、友達にはならない。お互いに申請していたら、そのまま友達になる
+   ・友達の書類（friends/{id}）を作れるのは、この Worker だけ（ブラウザからは作れない。Firestore ルールで閉じてある）
+   ・申請の保存：friendRequests/{申請した人のuid}_{された人のuid}。当事者だけがブラウザから読める（読むだけ。書くのは Worker だけ）
+   ・ブロックされている相手には、申請できない（「見つかりません」と同じ見え方にする）。1人の未承認の申請は30件まで
+   ・友達の書類の形は、これまでブラウザが作っていたものと同じ（user1/user2・uid・プロフィール画像） */
+const FRIEND_REQ_MAX = 30;
+const REPORT_REASONS = ["harassment", "inappropriate", "spam", "impersonation", "other"];   // いやがらせ・不適切な内容・迷惑・なりすまし・その他
+const REPORT_MAX = 50;
+const friendDocId = (a, b) => [a, b].sort((x, y) => x.localeCompare(y)).join("_");
+async function friendDocExists(fs, a, b) {
+  for (const id of new Set([friendDocId(a, b), `${a}_${b}`, `${b}_${a}`])) if (await fs.get(`friends/${id}`)) return true;
+  return false;
+}
+async function friendCreate(deps, me, other) {   // me / other：{ name, uid, photo }
+  const isUser1 = me.name < other.name;   // これまでの画面と同じ決め方（文字の大小）
+  const [u1, u2] = isUser1 ? [me, other] : [other, me];
+  const at = new Date(deps.now());
+  await deps.firestore.createIfAbsent(`friends/${friendDocId(me.name, other.name)}`, { user1: u1.name, user2: u2.name, user1Uid: u1.uid, user2Uid: u2.uid, user1Photo: u1.photo || "", user2Photo: u2.photo || "", createdAt: at, updatedAt: at });
+}
+const FRIEND_REQ_ID = /^[A-Za-z0-9_-]{3,300}$/;
+const YUID_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";   // 見間違えやすい文字（0 O 1 I）を除く
+export function normalizeYuId(v) {
+  const x = String(v || "").toUpperCase().replace(/[\s-]/g, "");
+  return /^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{8}$/.test(x) ? x : "";
+}
+export async function ensureYuId(deps, me, uid) {   // 全員に重ならないIDを1つ。名前は重なってよい前提の「友達申請の宛先」
+  const fs = deps.firestore;
+  const cur = normalizeYuId(decodeFields(me.raw.fields).yuId);
+  if (cur) return cur;
+  for (let i = 0; i < 8; i++) {
+    const bytes = new Uint8Array(8); crypto.getRandomValues(bytes);
+    const id = Array.from(bytes, (b) => YUID_ALPHABET[b % 32]).join("");
+    if (await fs.createIfAbsent(`yuIds/${id}`, { uid, name: me.name, createdAt: new Date(deps.now()) })) {
+      await fs.update(`users/${me.name}`, { yuId: id });
+      return id;
+    }
+  }
+  throw new Error("yuid_exhausted");
+}
+export async function handleFriendAction(deps, uid, body) {
+  const fs = deps.firestore, action = typeof body?.action === "string" ? body.action : "";
+  try {
+    const me = await loadMyUser(fs, uid, body?.username);
+    if (me.error) return me.error;
+    const mine = { name: me.name, uid, photo: String(decodeFields(me.raw.fields).profileImage || "") };
+    if (action === "myId") return { ok: true, yuId: await ensureYuId(deps, me, uid) };   // 自分のゆうID（無ければ作る）
+    if (action === "request") {
+      const yid = normalizeYuId(body?.yuId);
+      if (!yid) return { status: 400, error: "bad_id" };
+      const idDoc = await fs.get(`yuIds/${yid}`);
+      const name = idDoc && typeof idDoc.name === "string" ? idDoc.name : "";
+      if (!name || idDoc.uid === uid) return { status: name ? 400 : 404, error: name ? "self" : "not_found" };
+      const raw = await fs.getRaw(`users/${name}`);
+      const t = raw ? decodeFields(raw.fields) : null;
+      if (!t || typeof t.uid !== "string" || t.uid !== idDoc.uid) return { status: 404, error: "not_found" };
+      const other = { name, uid: t.uid, photo: String(t.profileImage || "") };
+      if (await fs.get(`blocks/${other.uid}_${uid}`)) return { status: 404, error: "not_found" };   // 相手にブロックされている：見つからない扱い
+      if (await fs.get(`blocks/${uid}_${other.uid}`)) return { status: 409, error: "you_blocked" };
+      if (await friendDocExists(fs, me.name, name)) return { status: 409, error: "already_friends" };
+      if (await fs.get(`friendRequests/${other.uid}_${uid}`)) {   // 相手からも申請が来ている：そのまま友達にする
+        await friendCreate(deps, mine, other); await fs.delete(`friendRequests/${other.uid}_${uid}`);
+        return { ok: true, accepted: true, name };
+      }
+      if (await fs.get(`friendRequests/${uid}_${other.uid}`)) return { status: 409, error: "already_requested" };
+      if ((await fs.query("friendRequests", [["fromUid", "EQUAL", uid]], { select: ["toUid"] })).length >= FRIEND_REQ_MAX) return { status: 429, error: "too_many" };
+      await fs.createIfAbsent(`friendRequests/${uid}_${other.uid}`, { fromUid: uid, fromName: me.name, toUid: other.uid, toName: name, createdAt: new Date(deps.now()) });
+      await sendPushToUids(deps, `friend-req-${uid}-${other.uid}-${deps.now()}`, [other.uid], { kind: "friend", title: "👋 友達申請が届きました", body: `${me.name}さんから、友達申請が届きました`, link: "./?open=chat", tag: `friend-req-${uid}` }).catch(() => {});
+      return { ok: true, requested: true, name };
+    }
+    if (action === "block") {   // ブロック：友達関係を解除し、相手からの友達申請も受けない。相手には知らせない
+      const name = String(body?.name || "").trim();
+      if (!name || name.length > 100 || name.includes("/")) return { status: 400, error: "bad_name" };
+      if (name === me.name) return { status: 400, error: "self" };
+      const raw = await fs.getRaw(`users/${name}`);
+      const t = raw ? decodeFields(raw.fields) : null;
+      if (!t || typeof t.uid !== "string" || !t.uid) return { status: 404, error: "not_found" };
+      await fs.createIfAbsent(`blocks/${uid}_${t.uid}`, { blockerUid: uid, blockedUid: t.uid, blockedName: name, createdAt: new Date(deps.now()) });
+      for (const fid of new Set([friendDocId(me.name, name), `${me.name}_${name}`, `${name}_${me.name}`])) await fs.delete(`friends/${fid}`);
+      await fs.delete(`friendRequests/${uid}_${t.uid}`); await fs.delete(`friendRequests/${t.uid}_${uid}`);
+      return { ok: true, name };
+    }
+    if (action === "unblock") {
+      const blocked = String(body?.uid || "");
+      if (!/^[A-Za-z0-9_-]{1,128}$/.test(blocked)) return { status: 400, error: "bad_request" };
+      await fs.delete(`blocks/${uid}_${blocked}`);
+      return { ok: true };
+    }
+    if (action === "report") {   // 通報：管理者が見る（メッセージ・YuSnap の投稿・ユーザー）。内容は、通報の時点の文を控えておく
+      const kind = String(body?.kind || ""), reason = String(body?.reason || "");
+      if (!["message", "snap", "user"].includes(kind) || !REPORT_REASONS.includes(reason)) return { status: 400, error: "bad_request" };
+      const refId = String(body?.refId || "");
+      let targetUid = "", targetName = "", snippet = "";
+      if (kind === "message") {
+        if (!/^[A-Za-z0-9]{10,40}$/.test(refId)) return { status: 400, error: "bad_request" };
+        const m = await fs.get(`messages/${refId}`);
+        if (!m) return { status: 404, error: "gone" };
+        targetUid = String(m.senderUid || ""); targetName = String(m.sender || ""); snippet = `${String(m.text || "").slice(0, 200)}${m.image ? " [画像あり]" : ""}`;
+      } else if (kind === "snap") {
+        if (!YUREAL_ID.test(refId)) return { status: 400, error: "bad_request" };
+        const p = await fs.get(`yurealPosts/${refId}`);
+        if (!p) return { status: 404, error: "gone" };
+        targetUid = String(p.uid || ""); targetName = String(p.name || ""); snippet = String(p.caption || "").slice(0, 200);
+      } else {
+        const name = String(body?.name || "").trim();
+        if (!name || name.length > 100 || name.includes("/")) return { status: 400, error: "bad_name" };
+        const raw = await fs.getRaw(`users/${name}`);
+        const t = raw ? decodeFields(raw.fields) : null;
+        if (!t || !t.uid) return { status: 404, error: "not_found" };
+        targetUid = String(t.uid); targetName = name;
+      }
+      if (targetUid === uid) return { status: 400, error: "self" };
+      if ((await fs.query("reports", [["reporterUid", "EQUAL", uid]], { select: ["status"] })).length >= REPORT_MAX) return { status: 429, error: "too_many" };
+      const created = await fs.createIfAbsent(`reports/${uid}_${kind}_${refId || targetUid}`, { reporterUid: uid, reporterName: me.name, targetUid, targetName, kind, refId, reason, note: String(body?.note || "").trim().slice(0, 200), snippet, status: "open", createdAt: new Date(deps.now()) });
+      if (created && deps.adminUid) await sendPushToUids(deps, `report-${uid}-${kind}-${refId || targetUid}`, [deps.adminUid], { kind: "report", title: "🚩 通報が届きました", body: `${me.name}さんから、${targetName || "ユーザー"}さんについての通報`, link: "./?open=chat", tag: "report" }).catch(() => {});
+      return { ok: true };
+    }
+    const id = String(body?.id || "");
+    if (!FRIEND_REQ_ID.test(id)) return { status: 400, error: "bad_request" };
+    const req = await fs.get(`friendRequests/${id}`);
+    if (action === "cancel") {   // 自分が送った申請を取り消す
+      if (!req || req.fromUid !== uid) return { status: 404, error: "gone" };
+      await fs.delete(`friendRequests/${id}`);
+      return { ok: true };
+    }
+    if (action === "respond") {   // 来た申請に、承認（accept: true）か、断る（false）
+      if (!req || req.toUid !== uid) return { status: 404, error: "gone" };
+      if (body?.accept !== true) { await fs.delete(`friendRequests/${id}`); return { ok: true, accepted: false }; }
+      const raw = await fs.getRaw(`users/${req.fromName}`);
+      const t = raw ? decodeFields(raw.fields) : null;
+      if (!t || t.uid !== req.fromUid) { await fs.delete(`friendRequests/${id}`); return { status: 404, error: "gone" }; }   // 相手がいなくなった／名前が変わった
+      if ((await fs.get(`blocks/${req.fromUid}_${uid}`)) || (await fs.get(`blocks/${uid}_${req.fromUid}`))) { await fs.delete(`friendRequests/${id}`); return { status: 409, error: "blocked" }; }
+      await friendCreate(deps, mine, { name: req.fromName, uid: req.fromUid, photo: String(t.profileImage || "") });
+      await fs.delete(`friendRequests/${id}`);
+      return { ok: true, accepted: true, name: req.fromName };
+    }
+    return { status: 400, error: "unknown_action" };
+  } catch (error) {
+    console.error("friend error", String(error?.message || error).slice(0, 300));
+    return { status: 500, error: "internal_error" };
+  }
 }
 
 /* ロビーの席の一覧。6台を1台ずつ読まず、yuslotSeats を1回の問い合わせで読む（読み取り＝席に座っている台の数だけ）。
@@ -2830,8 +3783,12 @@ async function yuslotSeat(deps, uid, body) {
   if (kakuRight && kakuRight.end) seatFields.kakuEnd = { integerValue: String(kakuRight.end) };   // 確変の枠の終わり（これを過ぎた席は、次の人が座れる）
   const write = { update: { name: deps.firestore.docName(seatPath), fields: seatFields } };
   if (raw) write.currentDocument = { updateTime: raw.updateTime }; else write.currentDocument = { exists: false };
+  const writes = [write];
+  if (kakuRight && kakuRight.marks && kakuRight.marks.length) {   // 確変の枠に着席した印（時間を変えられるのは、遊んでいない枠だけ）。同じ commit の中で、users の1項目だけを足す（読み取りは増えない）
+    writes.push({ update: { name: deps.firestore.docName(`users/${me.name}`), fields: { slotKakuSeat: { mapValue: { fields: Object.fromEntries(kakuRight.marks.map((k) => [k, { booleanValue: true }])) } } } }, updateMask: { fieldPaths: kakuRight.marks.map((k) => `slotKakuSeat.${k}`) }, currentDocument: { exists: true } });
+  }
   try {
-    await deps.firestore.commit([write]);
+    await deps.firestore.commit(writes);
   } catch (error) {
     if (isRetryableCommitError(error) || error.status === 409) return { status: 409, error: "seat_taken" };
     throw error;
@@ -3033,32 +3990,44 @@ export function lotteryCfg(roundId) {
   return { poolSize: o?.pool || LOTTERY.poolSize, tiers: o?.tiers || LOTTERY.tiers };
 }
 
-/* 今より後の、いちばん近い金曜 14:30（JST）の抽選時刻（ミリ秒）。ちょうどの時刻は次の回になる */
+/* 抽選の時刻を、ふだんの金曜 14:30 からずらす回（回の id → 抽選の時刻）。id・販売の開始（月曜 8:00）・番号は変わらず、抽選と締切（5分前）の時刻だけが変わる。
+   2026-10-30 の回は、2026-10-27（火）12:10 に前倒し */
+const LOTTERY_DRAW_SHIFT = { "2026-10-30": Date.UTC(2026, 9, 27, 3, 10, 0) };
+const lotteryIdToMs = (id) => { const [y, m, d] = id.split("-").map(Number); return Date.UTC(y, m - 1, d, 5, 30, 0); };
+/* ふだんの金曜 14:30 の時刻 → その回の実際の抽選時刻 */
+const lotteryActualOf = (natural) => { const id = lotteryRoundId(natural), v = LOTTERY_DRAW_SHIFT[id]; return v !== undefined ? v : natural; };
+/* 実際の抽選時刻（ずらした時刻でも、ふだんの金曜 14:30 でも）→ ふだんの金曜 14:30 の時刻 */
+const lotteryNaturalOf = (drawMs) => { for (const [id, v] of Object.entries(LOTTERY_DRAW_SHIFT)) if (v === drawMs) return lotteryIdToMs(id); return drawMs; };
+/* ひとつ前の回の、実際の抽選時刻 */
+const lotteryPrevOf = (drawMs) => lotteryActualOf(lotteryNaturalOf(drawMs) - LOTTERY_WEEK_MS);
+/* 今より後の、いちばん近い抽選時刻（ミリ秒）。ふだんは金曜 14:30（JST）。ちょうどの時刻は次の回になる */
 export function lotteryNextDrawMs(nowMs) {
   const d = new Date(nowMs);
   let t = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 5, 30, 0) + lotteryMod(5 - d.getUTCDay(), 7) * 86400000;
   if (t <= nowMs) t += LOTTERY_WEEK_MS;
-  return t;
+  while (lotteryActualOf(t) <= nowMs) t += LOTTERY_WEEK_MS;   // 前倒しした回は、その時刻をすぎたら、次の回へ
+  return lotteryActualOf(t);
 }
 export function lotteryRoundId(drawMs) {
-  const d = new Date(drawMs + 9 * 3600000);
+  const d = new Date(lotteryNaturalOf(drawMs) + 9 * 3600000);
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
 }
 /* 販売の開始：抽選の週の月曜 8:00（日本時間）。抽選は金曜 14:30 なので、4日と6時間30分前 */
 export function lotterySaleStartMs(drawMs) { return drawMs - (4 * 86400000 + 6.5 * 3600000); }
 
 /* その回の名前・賞金の倍率・ビッグイベントかどうか（計算だけで決まる。Firestore には保存しない） */
-export function lotteryEventFor(drawMs) {
-  const id = lotteryRoundId(drawMs);
-  const idx = Math.round((drawMs - LOTTERY_EPOCH_MS) / LOTTERY_WEEK_MS);
+export function lotteryEventFor(at) {
+  const natural = lotteryNaturalOf(at), drawMs = lotteryActualOf(natural);   // at は、ふだんの金曜 14:30 でも、ずらした実際の時刻でもよい
+  const id = lotteryRoundId(natural);
+  const idx = Math.round((natural - LOTTERY_EPOCH_MS) / LOTTERY_WEEK_MS);
   // 6週に1回のビッグイベント。ただし、前後の週が特別回（年末・新春など）のときは、ビッグが続かないように見送る
-  const nearSpecial = [-1, 1].some((k) => LOTTERY_OVERRIDES[lotteryRoundId(drawMs + k * LOTTERY_WEEK_MS)]);
+  const nearSpecial = [-1, 1].some((k) => LOTTERY_OVERRIDES[lotteryRoundId(natural + k * LOTTERY_WEEK_MS)]);
   let big = lotteryMod(idx, 6) === 5 && !nearSpecial, name, scale;
   if (big) { name = LOTTERY_BIG_NAMES[lotteryMod(Math.floor(idx / 6), LOTTERY_BIG_NAMES.length)]; scale = LOTTERY_BIG_SCALE; }
   else { name = LOTTERY_NAMES[lotteryMod(idx, LOTTERY_NAMES.length)]; scale = LOTTERY_SCALES[lotteryMod(idx, LOTTERY_SCALES.length)]; }
   const o = LOTTERY_OVERRIDES[id];
   if (o) { name = o.name; scale = o.scale; big = o.big === true; }
-  return { id, drawMs, saleStartMs: lotterySaleStartMs(drawMs), closeMs: drawMs - LOTTERY.closeBeforeMs, index: idx, name, scale, big, price: LOTTERY.price, ...lotteryCfg(id) };
+  return { id, drawMs, saleStartMs: lotterySaleStartMs(natural), closeMs: drawMs - LOTTERY.closeBeforeMs, index: idx, name, scale, big, price: LOTTERY.price, ...lotteryCfg(id) };
 }
 /* 等級ごとの賞金（その回の倍率を反映。元返し等級は倍率をかけない） */
 export function lotteryPrizeOf(tier, scale) {
@@ -3227,7 +4196,7 @@ async function lotteryAnnounce(deps, id, round) {
   const now = new Date(deps.now());
   await fs.createIfAbsent(`announcements/lottery-${id}`, {
     title: truncate(`🎟 ${round.name} 結果発表！`, 50), body: truncate(lines.join("\n"), 480),
-    createdAt: now, updatedAt: now, createdByUid: "yuuchat-lottery", createdByName: "ゆうくじ売り場"
+    scope: "web", createdAt: now, updatedAt: now, createdByUid: "yuuchat-lottery", createdByName: "ゆうくじ売り場"
   });
   try { await notifyNewAnnouncement(deps, `lottery-${id}`); }
   catch (error) { console.warn("lottery notify failed", String(error?.message || error).slice(0, 120)); }
@@ -3252,6 +4221,7 @@ export async function lotteryRunDraw(deps, drawMs) {
   const docs = await fs.query("lotteryEntries", [["round", "EQUAL", ev.id]]);
   const entries = docs.map((d) => ({ uid: d.data.uid, name: d.data.name, numbers: Array.isArray(d.data.numbers) ? d.data.numbers.filter((n) => Number.isInteger(n) && n >= 0 && n < ev.poolSize) : [] })).filter((e) => e.numbers.length > 0 && e.uid && e.name);
   const tickets = entries.reduce((s, e) => s + e.numbers.length, 0);
+  if (tickets === 0) return { status: "no_sales", id: ev.id };   // 1枚も売れていない回は、抽選も、結果発表（お知らせ・通知）もしない
   const salesCoins = tickets * ev.price;
   const prizeNumbers = lotteryPrizeNumbers(deps.random, ev);
   let winners = lotteryDrawWinners(entries, ev.scale, prizeNumbers, ev);
@@ -3261,7 +4231,14 @@ export async function lotteryRunDraw(deps, drawMs) {
   const names = [...new Set(winners.map((w) => w.name))];
   const userDocs = names.length ? await fs.batchGet(names.map((n) => `users/${n}`)) : [];
   const valid = new Set(names.filter((n, i) => userDocs[i] && userDocs[i].uid === uidOf.get(n)));
-  winners = winners.filter((w) => valid.has(w.name));
+  /* 買ったときの名前の書類が無い（名前を変えた など）人は、uid から今の書類を探して、そちらに払う（黙って払わないことはしない） */
+  const renamed = new Map();
+  for (const n of names) {
+    if (valid.has(n)) continue;
+    const f = await transferFindUser(fs, uidOf.get(n), n);
+    if (f) renamed.set(n, f.name);
+  }
+  winners = winners.filter((w) => valid.has(w.name) || renamed.has(w.name)).map((w) => (renamed.has(w.name) ? { ...w, name: renamed.get(w.name) } : w));
 
   const paid = winners.reduce((s, w) => s + w.amount, 0);
   const byName = new Map();
@@ -3287,10 +4264,55 @@ export async function lotteryRunDraw(deps, drawMs) {
   return { status: "drawn", id: ev.id, paid, tickets, winners: winners.length };
 }
 
+/* 管理者：宝くじの、払われていない賞金を調べて払う。当選番号（round.prizeNumbers）と買った番号から当たりを数え直し、結果に載っていない（＝払われなかった）分だけを払う。
+   apply が true でなければ、調べるだけ（書き込まない）。払った番号は round.repaidNumbers に残し、二重には払わない */
+async function adminLotteryRepay(deps, callerUid, body) {
+  const fs = deps.firestore, now = deps.now();
+  const id = typeof body?.round === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.round) ? body.round : lotteryRoundId(lotteryPrevOf(lotteryNextDrawMs(now)));
+  const raw = await fs.getRaw(`lotteryRounds/${id}`);
+  if (!raw) return { status: 404, error: "no_round" };
+  const round = decodeFields(raw.fields);
+  if (round.status !== "done" || !Array.isArray(round.prizeNumbers)) return { status: 409, error: "not_drawn" };
+  const ev = lotteryEventFor(Number(round.drawMs) || lotteryIdToMs(id));
+  const docs = await fs.query("lotteryEntries", [["round", "EQUAL", id]]);
+  const entries = docs.map((d) => ({ uid: d.data.uid, name: d.data.name, numbers: Array.isArray(d.data.numbers) ? d.data.numbers.filter((n) => Number.isInteger(n) && n >= 0 && n < ev.poolSize) : [] })).filter((e) => e.numbers.length > 0 && e.uid);
+  const expected = lotteryDrawWinners(entries.map((e) => ({ ...e, name: e.name || "?" })), Number(round.scale) || ev.scale, round.prizeNumbers, ev);
+  const paidNumbers = new Set((Array.isArray(round.winners) ? round.winners : []).map((w) => w.number));
+  const repaid = new Set(Array.isArray(round.repaidNumbers) ? round.repaidNumbers : []);
+  const missing = expected.filter((w) => !paidNumbers.has(w.number) && !repaid.has(w.number));
+  const byUid = new Map();
+  for (const w of missing) {
+    const g = byUid.get(w.uid) || { uid: w.uid, hint: w.name, amount: 0, numbers: [] };
+    g.amount += w.amount; g.numbers.push(w.number); byUid.set(w.uid, g);
+  }
+  const people = [];
+  for (const g of byUid.values()) {
+    const f = await transferFindUser(fs, g.uid, g.hint);
+    people.push({ uid: g.uid, name: f ? f.name : null, entryName: g.hint, amount: g.amount, count: g.numbers.length, numbers: g.numbers });
+  }
+  const payable = people.filter((x) => x.name);
+  const result = { ok: true, round: id, entries: entries.length, expectedWinners: expected.length, paidWinners: paidNumbers.size, missing: missing.length, people: people.map(({ numbers, ...x }) => x), total: payable.reduce((a, x) => a + x.amount, 0), unfound: people.length - payable.length };
+  if (body?.apply !== true || !payable.length) return { ...result, applied: false };
+  const writes = payable.map((x) => ({
+    update: { name: fs.docName(`users/${x.name}`), fields: {} },
+    updateMask: { fieldPaths: [] },
+    updateTransforms: [{ fieldPath: "coins", increment: restInt(x.amount) }],
+    currentDocument: { exists: true }
+  }));
+  const newRepaid = [...repaid, ...payable.flatMap((x) => x.numbers)];
+  const fields = { repaidNumbers: newRepaid, repaidAtMs: now };
+  writes.push({ update: { name: fs.docName(`lotteryRounds/${id}`), fields: encodeFields(fields) }, updateMask: { fieldPaths: Object.keys(fields) }, currentDocument: { updateTime: raw.updateTime } });
+  try { await fs.commit(writes); }
+  catch (error) { if (isRetryableCommitError(error)) return { status: 409, error: "busy" }; throw error; }
+  lotteryDocCache.delete(`lotteryRounds/${id}`);
+  await writeAuditLog(deps, { type: "lotteryRepay", byUid: callerUid, round: id, count: payable.length, total: result.total });
+  return { ...result, applied: true };
+}
+
 /* 毎分の cron から呼ぶ。直近の抽選時刻の直後（最初の10分は毎分、そのあと24時間は15分ごと）だけ動く。
    それ以外の分は Firestore に触れずにすぐ戻る */
 export async function runLotteryTick(env = {}, scheduledTime = Date.now(), deps = null) {
-  const drawMs = lotteryNextDrawMs(scheduledTime) - LOTTERY_WEEK_MS;
+  const drawMs = lotteryPrevOf(lotteryNextDrawMs(scheduledTime));
   const since = scheduledTime - drawMs;
   if (since < 0 || since > 24 * 3600000) return { skipped: "outside" };
   const mins = Math.floor(since / 60000);
@@ -3327,7 +4349,7 @@ async function lotteryStatus(deps, uid, body) {
   if (!published && !admin) return { ok: true, published: false, isTopAdmin: false, serverNowMs: now };
   const drawMs = lotteryNextDrawMs(now);
   const ev = lotteryEventFor(drawMs);
-  const prevId = lotteryRoundId(drawMs - LOTTERY_WEEK_MS);
+  const prevMs = lotteryPrevOf(drawMs), prevId = lotteryRoundId(prevMs);
   const phase = now < ev.saleStartMs ? "preparing" : now < ev.closeMs ? "selling" : "closed";
   // 前回の結果（確定した回は変わらないので、Worker のメモリに数分ためて読み取りを減らす）
   const prev = await lotteryCachedGet(deps, `lotteryRounds/${prevId}`, lotteryDoneTtl);
@@ -3343,7 +4365,7 @@ async function lotteryStatus(deps, uid, body) {
     myWins: ws.filter((w) => w.uid === uid).map((w) => ({ tier: w.tier, number: w.number, amount: w.amount })),
     myWin: ws.filter((w) => w.uid === uid).reduce((s, w) => s + (Number(w.amount) || 0), 0)
   } : null;
-  const base = { ok: true, published, isTopAdmin: admin, serverNowMs: now, phase, last, prev: { id: prevId, drawMs: drawMs - LOTTERY_WEEK_MS } }; // prev＝前回の回（結果の集計待ちかどうかの判定用）
+  const base = { ok: true, published, isTopAdmin: admin, serverNowMs: now, phase, last, prev: { id: prevId, drawMs: prevMs } }; // prev＝前回の回（結果の集計待ちかどうかの判定用）
   if (phase === "preparing") {
     // 次の回の販売が始まるまでは「準備中」。名前・賞金は出さず、自分の番号や残高も読まない（読み取りなし）
     // 管理者だけは、準備中でも次の回の名前・賞金・番号の数を先に見られる（抽選会ショーの試しにも使う）。読み取りは増えない
@@ -3432,15 +4454,15 @@ async function lotteryBuy(deps, uid, body) {
    🎊 ゆう番くじ（ゆうくじ売り場の「ゆう番くじ売り場」）
    ・総数 300 枚・1枚 200 コイン。300枚の一覧から、自分で選んで買う。景品は買った瞬間に決まる（サーバーだけが決める）。
    ・1人あたり1日（日本時間 0:00 区切り）15枚まで。
-   ・初日（発売日）は先着。購入前の残りが 101 枚以上のあいだだけ買える（残りが 100 枚以下になったら、その日の販売は終了。
-     残り 101 枚のときに買い始めた人は15枚まで買える＝そのあとの人は買えない）。
-   ・2日目以降は整理券制：毎朝 8:00〜8:30 に希望者が申し込み、8:30 に抽選（当たった人だけ、その日の終わりまで買える）。
-     当たりの人数は「残り枚数 ÷ 15 を切り上げた数 × 2」（申込が少なければ全員）。抽選は最初に見た人の呼び出しで1回だけ行う（二重に決まらない）。
+   ・残りが 101 枚以上のあいだは、毎日先着（整理券なし）。購入前の残りが 101 枚以上のときだけ買える（残りが 100 枚以下になったら、その日の販売は終了。
+     残り 101 枚のときに買い始めた人は15枚まで買える＝そのあとの人は買えない）。100 枚以下になった最初の日は capDay に記録する。
+   ・次の日からは整理券制（完売するまで毎日）：毎朝 8:30 から、先着で整理券を配る（抽選はなし）。持っている人だけ、その日の終わりまで買える。
+     配る枚数は「その朝の残り枚数 ÷ 15 を切り上げた数 × 2」。整理券は bankujiPasses/{回}_{日付} の winners に、先着順で1人ずつ足す（更新時刻の条件つき＝枚数を超えて配らない）。
    ・景品の決め方：箱に入っている景品の残り本数から、枚数ぶんをランダムに引く。いちばん最後の1枚だけが「ラストワン賞」。
      （選んだ番号と景品は関係がない。どの番号を選んでも、残りの景品から公平に引く）
    ・景品は、コインとゆう株は買った瞬間に渡す。確変台の予約権・会社の運営権・消しバトの限定品は「もちもの」に記録する（使える機能は順次）。
-   ・Firestore：bankujiRounds（売れた番号の表と景品の残り本数）・bankujiEntries（買った人ごとの券と景品）・bankujiPasses（整理券の抽選結果）・
-     bankujiApply（整理券の申込）。すべて Worker（サービスアカウント）だけが読み書きする（ブラウザからは読めない）。
+   ・Firestore：bankujiRounds（売れた番号の表と景品の残り本数・capDay）・bankujiEntries（買った人ごとの券と景品）・bankujiPasses（その日の整理券の枚数と配った人）。
+     すべて Worker（サービスアカウント）だけが読み書きする（ブラウザからは読めない）。
    ・購入は「読み取り3回（残高・自分の券・売れた番号の表）＋書き込み3件の commit 1回」。同時に買われたら、どちらか一方だけが成功して、もう一方は「もう一度」。
    ・販売の一時停止：worldConfig/bankuji（最上位管理者だけが変更）。
    ========================================================= */
@@ -3452,7 +4474,7 @@ export const BANKUJI = {
   perDay: 15,
   stopRemaining: 100,                                   // 初日：購入前の残りがこれ以下なら、その日の販売は終了
   saleStartMs: Date.UTC(2026, 9, 25, 23, 0, 0),         // 2026-10-26（月）8:00 JST ＝ 2026-10-25 23:00 UTC
-  applyOpen: [8, 0], applyClose: [8, 30],               // 整理券の申込（日本時間）
+  passOpen: [8, 30],                                    // 整理券の配布を始める時刻（日本時間・毎日）
   passFactor: 2,
   rightDays: 60,                                        // 確変台の予約権の有効日数
   lastStockQty: 5,                                      // ラストワン賞の、全5社それぞれの株数
@@ -3471,8 +4493,11 @@ export const BANKUJI = {
 const BANKUJI_GEAR_SLOTS = ["body", "edge", "sole", "weight"];
 const BANKUJI_COLOR_CODES = ["gold", "silver", "rainbow", "blackgold"];
 export const bankujiFirstDay = () => jstDateString(BANKUJI.saleStartMs);
-export const bankujiMode = (day) => (day === bankujiFirstDay() ? "open" : "pass");
-export const bankujiApplyWindow = (day) => ({ openMs: jstTimeMs(day, ...BANKUJI.applyOpen), closeMs: jstTimeMs(day, ...BANKUJI.applyClose) });
+/* その日の販売の仕組み：残りが 101 枚以上＝先着（open）。100 枚以下になった日＝その日の販売は終了（capped）。次の日から＝整理券制（pass。完売まで毎日）。
+   100 枚以下になった最初の日は、くじの書類の capDay（記録がなければ発売日） */
+export const bankujiModeOf = (round, remaining, day) => (remaining > BANKUJI.stopRemaining ? "open" : (round && round.capDay ? String(round.capDay) : bankujiFirstDay()) >= day ? "capped" : "pass");
+export const bankujiPassOpenMs = (day) => jstTimeMs(day, ...BANKUJI.passOpen);
+export const bankujiPassCount = (remaining) => BANKUJI.passFactor * Math.ceil(Math.max(0, remaining) / BANKUJI.perDay);
 const bankujiInitialLeft = () => Object.fromEntries(BANKUJI.prizes.map((p) => [p.id, p.count]));
 const bankujiPrizeById = (id) => (id === BANKUJI.last.id ? BANKUJI.last : BANKUJI.prizes.find((p) => p.id === id));
 /* お客さんに見せる景品の一覧（名前・本数・説明） */
@@ -3518,6 +4543,7 @@ async function bankujiUse(deps, uid, body) {
     const prizes = raw && Array.isArray(decodeFields(raw.fields).prizes) ? decodeFields(raw.fields).prizes : [];
     const rec = prizes.find((x) => x.n === n);
     if (!rec) return { status: 409, error: "not_owned" };
+    if (rec.kind === "last") return await bankujiUseLegend(deps, uid, me, raw, prizes, rec);
     if (rec.used > 0) return { status: 409, error: "used" };
     let key, label;
     if (rec.kind === "gear" && KESHI_SLOTS.includes(rec.code)) { key = `${rec.code}:ltd`; label = KESHI_PART_BY[rec.code].ltd.name; }
@@ -3535,9 +4561,26 @@ async function bankujiUse(deps, uid, body) {
   return { status: 409, error: "busy" };
 }
 
+/* ラストワン賞の「伝説セット」を受け取る：消しバトの持ちものに、限定パーツ一式（本体・ふち・そこ・おもり）・限定カラー「レジェンド」・称号「👑 伝説」を入れる。
+   ・確変台の予約3回は、これとは別（used は予約を使った回数なので、そのまま。セットを受け取ったかは setAt に記録する）。
+   ・全5社5株は、引いたときに受け取り済み。
+   ・すでに持っているものがあっても、足りないものだけ足す。全部すでに持っているときは受け取れない。一度受け取ったら、もう一度は受け取れない。 */
+const LEGEND_KEYS = ["body:ltd", "edge:ltd", "sole:ltd", "weight:ltd", "color:legend", "title:legend"];
+async function bankujiUseLegend(deps, uid, me, raw, prizes, rec) {
+  if (rec.setAt) return { status: 409, error: "used" };
+  const fs = deps.firestore, path = `bankujiEntries/${BANKUJI.round}_${uid}`;
+  const k = await keshiLoad(deps, uid);
+  const add = LEGEND_KEYS.filter((x) => !k.owned.includes(x));
+  const nextPrizes = prizes.map((x) => (x.n === rec.n ? { ...x, setAt: deps.now() } : x));
+  const writes = [{ update: { name: fs.docName(path), fields: encodeFields({ prizes: nextPrizes }) }, updateMask: { fieldPaths: ["prizes"] }, currentDocument: { updateTime: raw.updateTime } }];
+  if (add.length) writes.push(...keshiWrite(deps, uid, k, { owned: [...k.owned, ...add], eq: k.eq, color: k.color, n: me.name }));
+  try { await fs.commit(writes); }
+  catch (error) { if (isRetryableCommitError(error)) return { status: 409, error: "busy" }; throw error; }
+  return { ok: true, n: rec.n, kind: "last", label: "伝説セット（限定パーツ一式・限定カラー「レジェンド」・称号「👑 伝説」）", added: add.length };
+}
+
 let bankujiPauseCache = { value: null, at: 0 };
-const bankujiPassCache = new Map();
-export function resetBankujiCacheForTest() { bankujiPauseCache = { value: null, at: 0 }; bankujiPassCache.clear(); }
+export function resetBankujiCacheForTest() { bankujiPauseCache = { value: null, at: 0 }; }
 
 async function bankujiGetPaused(deps, maxAgeMs = 60000) {
   const now = deps.now();
@@ -3562,38 +4605,57 @@ async function bankujiSetPaused(deps, uid, body) {
   return { ok: true, paused };
 }
 
-/* その日の整理券の抽選（申込の締切のあと。最初に呼ばれたときに1回だけ決めて、書類に残す。ほかの人が先に決めていたらそれに従う） */
-async function bankujiEnsurePass(deps, day, remaining) {
-  const R = BANKUJI.round, path = `bankujiPasses/${R}_${day}`;
-  const cached = bankujiPassCache.get(path);
-  if (cached) return cached;
-  let doc = await deps.firestore.get(path);
-  if (!doc) {
-    const apps = await deps.firestore.query("bankujiApply", [["round", "EQUAL", R], ["day", "EQUAL", day]]);
-    const uids = [...new Set(apps.map((a) => a.data.uid).filter(Boolean))];
-    for (let i = uids.length - 1; i > 0; i--) { const j = Math.floor(deps.random() * (i + 1)); [uids[i], uids[j]] = [uids[j], uids[i]]; }
-    const count = Math.min(uids.length, BANKUJI.passFactor * Math.ceil(Math.max(0, remaining) / BANKUJI.perDay));
-    const data = { round: R, day, drawnAtMs: deps.now(), applicants: uids.length, count, winners: uids.slice(0, count) };
-    doc = (await deps.firestore.createIfAbsent(path, data)) ? data : await deps.firestore.get(path);
-  }
-  if (doc) bankujiPassCache.set(path, doc);
-  return doc || { winners: [], count: 0, applicants: 0 };
-}
-
+/* 整理券の状態（整理券制の日だけ）。配る数と残りは、その日の書類（bankujiPasses）から。書類は Worker のメモリに5秒だけ置く */
 async function bankujiPassState(deps, uid, day, now, remaining) {
-  const R = BANKUJI.round, w = bankujiApplyWindow(day);
-  const info = { openMs: w.openMs, closeMs: w.closeMs };
-  const applied = async () => !!(await deps.firestore.get(`bankujiApply/${R}_${day}_${uid}`));
-  if (now < w.openMs) return { ...info, state: "before" };
-  if (now < w.closeMs) return { ...info, state: (await applied()) ? "applied" : "canApply" };
-  const pass = await bankujiEnsurePass(deps, day, remaining);
-  if (Array.isArray(pass.winners) && pass.winners.includes(uid)) return { ...info, state: "won", count: pass.count, applicants: pass.applicants };
-  return { ...info, state: (await applied()) ? "lost" : "none", count: pass.count, applicants: pass.applicants };
+  const openMs = bankujiPassOpenMs(day);
+  if (now < openMs) return { state: "before", openMs, count: bankujiPassCount(remaining), left: bankujiPassCount(remaining) };
+  const doc = await lotteryCachedGet(deps, `bankujiPasses/${BANKUJI.round}_${day}`, 5000);
+  const count = doc ? Number(doc.count) || 0 : bankujiPassCount(remaining), winners = Array.isArray(doc?.winners) ? doc.winners : [], left = Math.max(0, count - winners.length);
+  if (winners.includes(uid)) return { state: "won", openMs, count, left };
+  return { state: left > 0 ? "canApply" : "gone", openMs, count, left };
 }
 
+/* 今日の購入上限のリセット：くじの書類の limitReset（{ day, n }）を1つ増やすと、その日の全員の「今日買った枚数」が 0 に戻る（1人ずつは書かない）。
+   各人の書類には、買ったときのリセット番号（dayReset）を残してあり、いまの番号とちがえば、今日の分は数えない */
+const bankujiResetN = (round, day) => (round && round.limitReset && round.limitReset.day === day ? Number(round.limitReset.n) || 0 : 0);
+const bankujiTodayCount = (entry, round, day) => (entry && entry.dayKey === day && (Number(entry.dayReset) || 0) === bankujiResetN(round, day) ? Number(entry.dayCount) || 0 : 0);
+async function adminBankujiResetLimit(deps, callerUid) {
+  const fs = deps.firestore, now = deps.now(), day = jstDateString(now), path = bankujiRoundPath();
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const raw = await fs.getRaw(path), round = raw ? decodeFields(raw.fields) : {};
+    const n = bankujiResetN(round, day) + 1, fields = { limitReset: { day, n } };
+    try {
+      await fs.commit([
+        { update: { name: fs.docName(path), fields: encodeFields(fields) }, updateMask: { fieldPaths: ["limitReset"] }, currentDocument: raw ? { updateTime: raw.updateTime } : { exists: false } },
+        { update: { name: fs.docName(`adminAuditLogs/${crypto.randomUUID().replace(/-/g, "")}`), fields: encodeFields({ action: "bankujiResetLimit", day, n, byUid: callerUid, result: "ok" }) }, updateTransforms: [{ fieldPath: "at", setToServerValue: "REQUEST_TIME" }], currentDocument: { exists: false } }
+      ]);
+    } catch (error) { if (isRetryableCommitError(error)) continue; throw error; }
+    lotteryDocCache.delete(path);
+    return { ok: true, day, n };
+  }
+  return { status: 409, error: "busy" };
+}
 const bankujiRoundPath = () => `bankujiRounds/${BANKUJI.round}`;
 const bankujiBitsOf = (round) => (typeof round?.soldBits === "string" && round.soldBits.length === BANKUJI.pool ? round.soldBits : "0".repeat(BANKUJI.pool));
 const bankujiCountSold = (bits) => bits.split("1").length - 1;
+
+/* 景品の残り本数（A〜H賞は、くじの書類の left。ラストワン賞は、完売するまで1本） */
+const bankujiLeftOf = (round) => ({ ...bankujiInitialLeft(), ...(round && round.left && typeof round.left === "object" ? round.left : {}), L: round?.status === "done" ? 0 : 1 });
+/* 軽い更新：売れた券の表と景品の残り本数だけ（画面が数秒おきに頼む。ユーザーの書類は読まない）。
+   くじの書類は Worker のメモリに5秒だけ置く（買われたときは、その Worker の中では、すぐ捨てる）ので、何人が見ていても、読み取りは「5秒に1回まで」。書き込みはしない。 */
+async function bankujiLeft(deps) {
+  const now = deps.now(), B = BANKUJI;
+  if (now < B.saleStartMs) return { ok: true, phase: "before" };
+  const round = await lotteryCachedGet(deps, bankujiRoundPath(), 5000);
+  const sold = bankujiBitsOf(round), remaining = B.pool - bankujiCountSold(sold), day = jstDateString(now), mode = bankujiModeOf(round, remaining, day);
+  const out = { ok: true, serverNowMs: now, sold, remaining, left: bankujiLeftOf(round), stopRemaining: B.stopRemaining, done: round?.status === "done", mode };
+  if (mode === "pass" && now >= bankujiPassOpenMs(day)) {   // 整理券の残り（その日の書類を、メモリに5秒だけ置いて読む）
+    const doc = await lotteryCachedGet(deps, `bankujiPasses/${B.round}_${day}`, 5000);
+    const count = doc ? Number(doc.count) || 0 : bankujiPassCount(remaining);
+    out.passCount = count; out.passLeft = Math.max(0, count - (Array.isArray(doc?.winners) ? doc.winners.length : 0));
+  }
+  return out;
+}
 
 async function bankujiStatus(deps, uid, body) {
   const now = deps.now(), admin = slotIsTopAdmin(deps, uid), B = BANKUJI;
@@ -3605,43 +4667,60 @@ async function bankujiStatus(deps, uid, body) {
   }
   const paused = await bankujiGetPaused(deps);
   if (paused && !admin) return { ...head, phase: "paused" };
-  const day = jstDateString(now), mode = bankujiMode(day), R = B.round;
+  const day = jstDateString(now), R = B.round;
   const [round, entry, me] = await Promise.all([
     lotteryCachedGet(deps, bankujiRoundPath(), 8000),
     deps.firestore.get(`bankujiEntries/${R}_${uid}`),
     loadMyUser(deps.firestore, uid, body?.username)
   ]);
   const sold = bankujiBitsOf(round);
-  const remaining = B.pool - bankujiCountSold(sold);
-  const todayCount = entry?.dayKey === day ? Number(entry.dayCount) || 0 : 0;
+  const remaining = B.pool - bankujiCountSold(sold), mode = bankujiModeOf(round, remaining, day);
+  const todayCount = bankujiTodayCount(entry, round, day);
   let phase, pass = null;
   if (remaining <= 0 || round?.status === "done") phase = "soldout";
-  else if (mode === "open") phase = remaining > B.stopRemaining ? "selling" : "closedToday";
+  else if (mode === "open") phase = "selling";
+  else if (mode === "capped") phase = "closedToday";
   else { pass = await bankujiPassState(deps, uid, day, now, remaining); phase = pass.state === "won" ? "selling" : "needPass"; }
   return {
     ...head, phase, mode, paused, price: B.price, pool: B.pool, perDay: B.perDay, prizes: bankujiPublicPrizes(),
-    sold, remaining, todayCount, pass,
+    sold, remaining, todayCount, pass, left: bankujiLeftOf(round), stopRemaining: B.stopRemaining,
     lastOne: round?.status === "done" && round.lastName ? { name: round.lastName } : null,
     mine: { tickets: Array.isArray(entry?.tickets) ? entry.tickets.length : 0, prizes: Array.isArray(entry?.prizes) ? entry.prizes : [] },
     balance: me.error ? null : Number(decodeFields(me.raw.fields).coins || 0)
   };
 }
 
+/* 整理券をもらう（整理券制の日の 8:30 から。先着順。配る枚数を超えては配らない＝書類の更新時刻の条件つきで1人ずつ足す）。
+   読み取り：くじの書類・その日の整理券の書類（1回ずつ）。書き込み：整理券の書類1回（もらえたときだけ） */
 async function bankujiApply(deps, uid, body) {
   const now = deps.now(), B = BANKUJI;
   if (now < B.saleStartMs) return { status: 409, error: "not_started" };
   if ((await bankujiGetPaused(deps)) && !slotIsTopAdmin(deps, uid)) return { status: 409, error: "paused" };
-  const day = jstDateString(now);
-  if (bankujiMode(day) === "open") return { status: 409, error: "no_pass_needed" };
-  const w = bankujiApplyWindow(day);
-  if (now < w.openMs) return { status: 409, error: "apply_not_open", openMs: w.openMs };
-  if (now >= w.closeMs) return { status: 409, error: "apply_closed" };
-  const round = await lotteryCachedGet(deps, bankujiRoundPath(), 8000);
-  if (round?.status === "done") return { status: 409, error: "sold_out" };
-  const me = await loadMyUser(deps.firestore, uid, body?.username);
-  if (me.error) return me.error;
-  const made = await deps.firestore.createIfAbsent(`bankujiApply/${B.round}_${day}_${uid}`, { round: B.round, day, uid, name: me.name, atMs: now });
-  return { ok: true, already: !made, drawMs: w.closeMs };
+  const day = jstDateString(now), round = await deps.firestore.get(bankujiRoundPath());
+  const remaining = B.pool - bankujiCountSold(bankujiBitsOf(round));
+  if (remaining <= 0 || round?.status === "done") return { status: 409, error: "sold_out" };
+  const mode = bankujiModeOf(round, remaining, day);
+  if (mode === "open") return { status: 409, error: "no_pass_needed" };
+  if (mode === "capped") return { status: 409, error: "closed_today" };
+  const openMs = bankujiPassOpenMs(day);
+  if (now < openMs) return { status: 409, error: "apply_not_open", openMs };
+  const fs = deps.firestore, path = `bankujiPasses/${B.round}_${day}`;
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const raw = await fs.getRaw(path), d = raw ? decodeFields(raw.fields) : null;
+    const winners = Array.isArray(d?.winners) ? d.winners : [];
+    if (winners.includes(uid)) return { ok: true, already: true, left: Math.max(0, (Number(d.count) || 0) - winners.length) };
+    const count = d ? Number(d.count) || 0 : bankujiPassCount(remaining);   // その日の枚数は、最初に配った人が書く（その朝の残り枚数から）
+    if (winners.length >= count) return { status: 409, error: "passes_gone", count };
+    const next = [...winners, uid];
+    try {
+      await fs.commit([raw
+        ? { update: { name: fs.docName(path), fields: encodeFields({ winners: next }) }, updateMask: { fieldPaths: ["winners"] }, currentDocument: { updateTime: raw.updateTime } }
+        : { update: { name: fs.docName(path), fields: encodeFields({ round: B.round, day, count, winners: next, firstAtMs: now }) }, currentDocument: { exists: false } }]);
+    } catch (error) { if (isRetryableCommitError(error)) continue; throw error; }
+    lotteryDocCache.delete(path);
+    return { ok: true, already: false, left: Math.max(0, count - next.length), count };
+  }
+  return { status: 409, error: "busy" };
 }
 
 async function bankujiBuy(deps, uid, body) {
@@ -3657,7 +4736,7 @@ async function bankujiBuy(deps, uid, body) {
   } else count = Number(body?.random);
   if (!Number.isInteger(count) || count < 1 || count > B.perDay) return { status: 400, error: "bad_count" };
 
-  const day = jstDateString(now), mode = bankujiMode(day), R = B.round;
+  const day = jstDateString(now), R = B.round;
   const me = await loadMyUser(deps.firestore, uid, body?.username);
   if (me.error) return me.error;
   const meData = decodeFields(me.raw.fields);
@@ -3672,15 +4751,15 @@ async function bankujiBuy(deps, uid, body) {
   const bits = bankujiBitsOf(round);
   const remaining = B.pool - bankujiCountSold(bits);
   if (remaining <= 0 || round.status === "done") return { status: 409, error: "sold_out" };
-  if (mode === "open") {
-    if (remaining <= B.stopRemaining) return { status: 409, error: "closed_today" };
-  } else {
-    const w = bankujiApplyWindow(day);
-    if (now < w.closeMs) return { status: 409, error: "pass_pending", closeMs: w.closeMs };
-    const pass = await bankujiEnsurePass(deps, day, remaining);
-    if (!(Array.isArray(pass.winners) && pass.winners.includes(uid))) return { status: 409, error: "no_pass" };
+  const mode = bankujiModeOf(round, remaining, day);
+  if (mode === "capped") return { status: 409, error: "closed_today" };
+  if (mode === "pass") {
+    const openMs = bankujiPassOpenMs(day);
+    if (now < openMs) return { status: 409, error: "pass_pending", openMs };
+    const pass = await deps.firestore.get(`bankujiPasses/${R}_${day}`);
+    if (!(Array.isArray(pass?.winners) && pass.winners.includes(uid))) return { status: 409, error: "no_pass" };
   }
-  const todayCount = entry.dayKey === day ? Number(entry.dayCount) || 0 : 0;
+  const todayCount = bankujiTodayCount(entry, round, day), resetN = bankujiResetN(round, day);
   if (todayCount + count > B.perDay) return { status: 409, error: "daily_limit", left: Math.max(0, B.perDay - todayCount) };
   if (count > remaining) return { status: 409, error: "not_enough", remaining };
 
@@ -3726,12 +4805,12 @@ async function bankujiBuy(deps, uid, body) {
   const nextBits = next.join("");
   const soldNow = B.pool - (remaining - count);
   const gotLast = awards.some((a) => a.kind === "last");
-  const roundFields = { round: R, soldBits: nextBits, sold: soldNow, left, status: gotLast ? "done" : "selling", ...(gotLast ? { lastName: me.name, lastAtMs: now } : {}) };
+  const roundFields = { round: R, soldBits: nextBits, sold: soldNow, left, status: gotLast ? "done" : "selling", ...(gotLast ? { lastName: me.name, lastAtMs: now } : {}), ...(B.pool - soldNow <= B.stopRemaining && !round.capDay ? { capDay: day } : {}) };   // 100枚以下になった日を記録（その日の販売は終わり、次の日から整理券制）
   const entryFields = {
     uid, name: me.name, round: R,
     tickets: [...(Array.isArray(entry.tickets) ? entry.tickets : []), ...chosen],
     prizes: [...(Array.isArray(entry.prizes) ? entry.prizes : []), ...awards],
-    dayKey: day, dayCount: todayCount + count
+    dayKey: day, dayCount: todayCount + count, dayReset: resetN
   };
   try {
     await deps.firestore.commit([
@@ -3792,7 +4871,7 @@ export function economyTrend(points) {
 
 async function adminEconomyReport(deps) {
   const fs = deps.firestore, now = deps.now();
-  const [ranking, history] = await Promise.all([fs.get("rankings/assets"), fs.get("economyStats/history")]);
+  const [ranking, history, watch, fund] = await Promise.all([fs.get("rankings/assets"), fs.get("economyStats/history"), fs.get("economyStats/dailyWatch"), fs.get(FUND_DOC)]);
   const users = Array.isArray(ranking?.users) ? ranking.users : [];
   const current = economySummary(users);
   const top = users.slice(0, 5).map((u) => ({ name: String(u.name || ""), total: Number(u.total) || 0 }));
@@ -3800,9 +4879,10 @@ async function adminEconomyReport(deps) {
 
   // 宝くじ：直近の回（今の回と、終わった8回）
   const next = lotteryNextDrawMs(now);
-  const ids = Array.from({ length: 9 }, (_, k) => lotteryRoundId(next - k * LOTTERY_WEEK_MS));
+  const times = [next]; for (let k = 1; k < 9; k++) times.push(lotteryPrevOf(times[k - 1]));
+  const ids = times.map((t) => lotteryRoundId(t));
   const rounds = await fs.batchGet(ids.map((id) => `lotteryRounds/${id}`));
-  const lotteries = ids.map((id, i) => ({ id, ev: lotteryEventFor(next - i * LOTTERY_WEEK_MS), r: rounds[i] })).filter((x) => x.r)
+  const lotteries = ids.map((id, i) => ({ id, ev: lotteryEventFor(times[i]), r: rounds[i] })).filter((x) => x.r)
     .map(({ id, ev, r }) => {
       const sales = Number(r.sales) || 0, paid = Number(r.paid) || 0, done = r.status === "done";
       return { id, name: ev.name, done, tickets: Number(r.tickets) || 0, sales, paid, rtp: done && sales > 0 ? paid / sales : null };
@@ -3821,6 +4901,8 @@ async function adminEconomyReport(deps) {
     ok: true, serverNowMs: now,
     current: { ...current, date: ranking?.date || null, updatedAt: ranking?.liveUpdatedAt || ranking?.updatedAt || null },
     top, history: points, trend: economyTrend(points), lotteries, bankuji,
+    fund: { balance: Math.max(0, Math.floor(Number(fund?.balance) || 0)), date: fund?.date || null, status: fund?.status || null, count: Math.max(0, Math.floor(Number(fund?.count) || 0)), total: Math.max(0, Math.floor(Number(fund?.total) || 0)), backfill: fund?.backfill ? { tax: Number(fund.backfill.tax) || 0, theft: Number(fund.backfill.theft) || 0, total: Number(fund.backfill.total) || 0 } : null },
+    daily: { today: kakuDayId(now), done: ranking?.date === kakuDayId(now) && ranking?.complete === true, watch: watch && watch.date === kakuDayId(now) ? { result: String(watch.result || ""), status: watch.status ?? null, atMs: Number(watch.atMs) || 0 } : null },
     notes: ["ダービー・ゆうスロ・ヨットの収支は、まだ計測していません（コインの総量の増え方には入っています）。", "ログインボーナスは1日50コイン×ログインした人数です。預金の利息は毎日13:00に付き、日ごとの合計が「推移」に出ます。"]
   };
 }
@@ -4178,6 +5260,67 @@ async function kakuTicketUse(deps, uid, body) {
     kakuDocCache.delete(day);
     const left = kakuTicketsOf(nextPrizes, now).reduce((sum, r) => sum + kakuTicketLeft(r), 0);
     return { ok: true, mode, day, slot: si, s: slot.s, e: slot.e, left };
+  }
+  return { status: 409, error: "busy" };
+}
+
+/* =========================================================
+   ⏰ 当選した枠の時間を変える（前日の抽選で当たった30分枠）
+   ・当たった枠を、同じ日の、NPC がとっている30分枠と入れ替えられる。NPC の枠はどかしてよい。プレイヤーがとっている枠・まだ決まっていない枠・取り消された枠（cx）は選べない。
+   ・どかされた NPC は、もとの枠に入る（枠の数・NPC の人数は変わらない）。
+   ・変えられるのは、前日の抽選の当選（チケットで取った枠 tk・ゆうマートで買った枠 bt は対象外）。1当選につき1回（変えた枠には mv を付ける）。
+   ・いまの枠：その枠で一度も遊んでいなければ、始まったあと・終わったあとでも変えられる。確変の枠に着席したら「遊んだ」印（users の slotKakuSeat.d日付s枠番号。着席の commit に同居＝追加の読み書きなし）が付き、その枠は変えられない。つながった枠は、まとめて印が付く。
+   ・移る先：始まる11分前まで（チケットの「取る」と同じ）。同じ日に、時間が重なる枠は選べない。
+   ・書き込みは1回の commit（更新時刻の条件つき。同時に変わったら読み直してやり直す）。当選の抽選・チケット・マートの動きとは、枠の書類の更新時刻でぶつかり合わない。
+========================================================= */
+async function kakuMoveInfo(deps, uid, body) {
+  if (!(await kakuGate(deps, uid))) return { status: 403, error: "not_published" };
+  const now = deps.now(), today = kakuDayId(now), out = { ok: true, serverNowMs: now, days: [] };
+  let played;   // その枠に着席した印（users の slotKakuSeat）。変えられそうな枠があるときだけ、1回読む
+  for (const day of [today, kakuNextDay(today)]) {
+    if (day < KAKU_EPOCH) continue;
+    const cur = await kakuGetDay(deps, day);
+    if (!cur || cur.data.draw1Done !== true) continue;
+    const slots = cur.data.slots, lead = kakuTicketTakeLeadMs();
+    let mine = slots.filter((x) => x.uid === uid && x.kind === "pre" && !x.bt && !x.tk && !x.mv);
+    if (!mine.length) continue;
+    if (played === undefined) { const me = await loadMyUser(deps.firestore, uid, body?.username); played = me.error ? {} : (decodeFields(me.raw.fields).slotKakuSeat || {}); }
+    mine = mine.filter((x) => !played[kakuPlayKey(day, x.i)]);   // 遊んだ枠は変えられない（遊んでいなければ、時間がすぎていても変えられる）
+    if (!mine.length) continue;
+    out.days.push({ day, moves: mine.map((m) => ({
+      from: { i: m.i, s: m.s, e: m.e },
+      to: slots.filter((x) => x.kind === "pre" && x.npc === true && !x.uid && !x.cx && x.s - now > lead && !slots.some((y) => y.uid === uid && y.i !== m.i && y.s < x.e && x.s < y.e)).map((x) => ({ i: x.i, s: x.s, e: x.e }))
+    })) });
+  }
+  return out;
+}
+async function kakuMove(deps, uid, body) {
+  const day = typeof body?.day === "string" ? body.day : "", from = Number(body?.from), to = Number(body?.to);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isInteger(from) || !Number.isInteger(to) || from === to) return { status: 400, error: "bad_request" };
+  if (!(await kakuGate(deps, uid))) return { status: 403, error: "not_published" };
+  const now = deps.now(), today = kakuDayId(now);
+  if (day !== today && day !== kakuNextDay(today)) return { status: 400, error: "bad_request" };
+  if (day < KAKU_EPOCH) return { status: 409, error: "no_event" };
+  const me = await loadMyUser(deps.firestore, uid, body?.username);
+  if (me.error) return me.error;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    kakuDocCache.delete(day);
+    const cur = await kakuGetDay(deps, day, 0);
+    if (!cur || cur.data.draw1Done !== true) return { status: 409, error: "not_open" };
+    const slots = cur.data.slots.map((x) => ({ ...x })), a = slots.findIndex((x) => x.i === from), b = slots.findIndex((x) => x.i === to);
+    if (a < 0 || b < 0) return { status: 400, error: "bad_request" };
+    const A = slots[a], B = slots[b];
+    if (A.uid !== uid || A.kind !== "pre" || A.bt || A.tk) return { status: 409, error: "not_movable" };
+    if (A.mv) return { status: 409, error: "already_moved" };
+    if (decodeFields(me.raw.fields).slotKakuSeat?.[kakuPlayKey(day, A.i)]) return { status: 409, error: "already_played" };   // その枠で遊んだ（着席した）ら、変えられない
+    if (B.kind !== "pre" || B.uid || B.npc !== true || B.cx) return { status: 409, error: "taken" };   // プレイヤーの枠・まだ決まっていない枠・取り消された枠は選べない
+    if (B.s - now <= kakuTicketTakeLeadMs()) return { status: 409, error: "too_late" };   // 移る先は、始まる11分前まで。いまの枠は、遊んでいなければ、始まったあとでも変えられる
+    if (slots.some((x) => x.uid === uid && x.i !== A.i && x.s < B.e && B.s < x.e)) return { status: 409, error: "overlap" };
+    slots[b] = { ...B, uid, name: me.name, npc: false, mv: 1 };
+    slots[a] = { i: A.i, s: A.s, e: A.e, kind: A.kind, uid: "", name: B.name, npc: true };   // どかされた NPC がもとの枠に入る
+    try { await kakuWriteSlots(deps, day, { data: { slots }, updateTime: cur.updateTime }, {}); }
+    catch (error) { if (isRetryableCommitError(error)) continue; throw error; }
+    return { ok: true, day, from: { i: A.i, s: A.s, e: A.e }, to: { i: B.i, s: B.s, e: B.e } };
   }
   return { status: 409, error: "busy" };
 }
@@ -4716,7 +5859,7 @@ export function kakuCurrentHolder(slots, uid, t, now) {
 }
 const kakuPersonalSlots = (slots, uid) => (slots || [])
   .filter((x) => (!!uid && x.uid === uid) || x.kind === "quick")
-  .map((x) => ({ i: x.i, s: x.s, e: x.e, kind: x.kind, mine: !!uid && x.uid === uid, taken: !!(x.uid || x.name) }));
+  .map((x) => ({ i: x.i, s: x.s, e: x.e, kind: x.kind, mine: !!uid && x.uid === uid, taken: !!(x.uid || x.name), ...(!!uid && x.uid === uid && x.kind === "pre" && !x.bt && !x.tk ? { mv: x.mv ? 2 : 1 } : {}) }));   // mv：前日の抽選で当たった枠（1＝まだ時間を変えられる、2＝変更ずみ）
 async function kakuStatus(deps, uid, body) {
   const now = deps.now(), today = kakuDayId(now), tomorrow = kakuNextDay(today);
   const out = { ok: true, serverNowMs: now, active: today >= KAKU_EPOCH || tomorrow >= KAKU_EPOCH };
@@ -4742,6 +5885,8 @@ async function kakuStatus(deps, uid, body) {
 }
 
 /* ----- 着席・スピンの制限（確変台は、その時間の枠をとった人だけ） ----- */
+/* 「その枠で遊んだ」印の名前（users の slotKakuSeat の中の項目名。日付と枠の番号） */
+export const kakuPlayKey = (dayId, i) => `d${dayId.replace(/-/g, "")}s${i}`;
 export async function kakuSeatRight(deps, uid, machine, now) {
   const dayId = kakuDayId(now);
   if (kakuMachineFor(dayId) !== machine) return null;
@@ -4752,8 +5897,9 @@ export async function kakuSeatRight(deps, uid, machine, now) {
   const slot = slots.find((x) => x.s <= now && now < x.e);
   if (!slot || slot.uid !== uid) return { locked: true };
   let end = slot.e;
-  for (;;) { const nx = slots.find((x) => x.s === end && x.uid === uid); if (!nx) break; end = nx.e; }
-  return { end };
+  const marks = [kakuPlayKey(dayId, slot.i)];   // この着席で「遊んだ」ことにする枠（つながった枠も含める）
+  for (;;) { const nx = slots.find((x) => x.s === end && x.uid === uid); if (!nx) break; end = nx.e; marks.push(kakuPlayKey(dayId, nx.i)); }
+  return { end, marks };
 }
 export function kakuSpinGate(session, now) {
   const dayId = kakuDayId(now);
@@ -4860,7 +6006,7 @@ export async function kakuAnnounceResult(deps, day) {
   else lines.push("前日の抽選に申し込んだ方には、それぞれの結果をプッシュ通知でお知らせしました。ゆうスロの台の一覧の上の「確変台チケット売り場」でも、自分の予定を確認できます。");
   lines.push("【当日分（10分枠）】7:00〜10:45に抽選の申込、先着は11:45から。まだ間に合います！");
   const now = new Date(deps.now());
-  await deps.firestore.createIfAbsent(`announcements/kaku-${day}`, { title: truncate(`🌈 今日の確変台は「${machine}」！`, 50), body: truncate(lines.join("\n"), 480), createdAt: now, updatedAt: now, createdByUid: "yuuchat-kaku", createdByName: "ゆうスロ確変台" });
+  await deps.firestore.createIfAbsent(`announcements/kaku-${day}`, { title: truncate(`🌈 今日の確変台は「${machine}」！`, 50), body: truncate(lines.join("\n"), 480), scope: "web", createdAt: now, updatedAt: now, createdByUid: "yuuchat-kaku", createdByName: "ゆうスロ確変台" });
   if (d.mode === "sameDay") return { announced: true };
   return kakuPush(deps, "result1", day, "🌈 確変台の抽選結果", "", (uid) => kakuResultDataFor(d, uid, 1, machine, day));
 }
@@ -5361,7 +6507,14 @@ export const KESHI_PARTS = {
     { id: "sand", name: "砂消し", price: 150, m: 4, s: -6, b: 2, z: 0, desc: "ざらざらで重く、すべりにくい" },
     { id: "pro", name: "高級ゴム", price: 600, m: 6, s: 6, b: 6, z: 0, desc: "全部がバランスよく強い" },
     { id: "titan", name: "チタン芯入り", price: 1800, m: 14, s: 8, b: 10, z: -2, desc: "芯が入った、重くて強い本体" },
-    { id: "ltd", name: "限定 ゆうメタル本体", price: 5000, m: 16, s: 10, b: 12, z: 0, desc: "ゆう番くじ E賞の限定品。重くて強い、特別な本体", limited: true }
+    { id: "gel", name: "ジェル本体", price: 3000, m: 12, s: 14, b: 16, z: 2, desc: "ぷるぷるでよく弾むレアな本体（ベルトで流れてくる）", limited: true, rare: "R" },
+    { id: "carbon", name: "カーボン本体", price: 3200, m: 18, s: 10, b: 12, z: -2, desc: "軽くて硬い、レアな本体（ベルトで流れてくる）", limited: true, rare: "R" },
+    { id: "bamboo", name: "竹炭本体", price: 3400, m: 20, s: 8, b: 10, z: -2, desc: "黒くて重いレアな本体（ベルトで流れてくる）", limited: true, rare: "R" },
+    { id: "ltd", name: "限定 ゆうメタル本体", price: 5000, m: 16, s: 10, b: 12, z: 0, desc: "ゆう番くじ E賞の限定品。重くて強い、特別な本体", limited: true },
+    { id: "ruby", name: "ルビー本体", price: 8500, m: 22, s: 12, b: 22, z: 0, desc: "赤い宝石でできたスーパーレアな本体（ベルトで流れてくる）", limited: true, rare: "SR" },
+    { id: "diamond", name: "ダイヤ入り本体", price: 9000, m: 24, s: 14, b: 16, z: 0, desc: "ダイヤを練り込んだ、スーパーレアな本体（ベルトで流れてくる）", limited: true, rare: "SR" },
+    { id: "meteor", name: "隕石本体", price: 16000, m: 32, s: 18, b: 22, z: 0, desc: "宇宙から落ちてきた石でできた、ウルトラレアな本体（ベルトで流れてくる）", limited: true, rare: "UR" },
+    { id: "dragon", name: "ドラゴン本体", price: 20000, m: 40, s: 24, b: 28, z: 0, desc: "伝説のドラゴンのうろこでできた、トップレアな本体（ベルトで流れてくる）", limited: true, rare: "LR" }
   ],
   edge: [
     { id: "paper", name: "紙のカバー", price: 0, m: 0, s: 0, b: 0, z: 0, desc: "ふつうの紙のカバー" },
@@ -5369,7 +6522,14 @@ export const KESHI_PARTS = {
     { id: "band", name: "ゴムバンド", price: 200, m: 0, s: 0, b: 10, z: 0, desc: "ぶつかったときに強く弾く" },
     { id: "metal", name: "金属フレーム", price: 900, m: 10, s: 2, b: 12, z: 2, desc: "重くて、当たりに強い" },
     { id: "crystal", name: "クリスタルフレーム", price: 2500, m: 12, s: 10, b: 14, z: 2, desc: "すべって弾む、いちばん強いふち" },
-    { id: "ltd", name: "限定 ゆうゴールドフレーム", price: 5000, m: 12, s: 12, b: 16, z: 2, desc: "ゆう番くじ E賞の限定品。金色に輝く、特別なふち", limited: true }
+    { id: "neon", name: "ネオンフレーム", price: 3300, m: 13, s: 14, b: 14, z: 2, desc: "光るレアなふち（ベルトで流れてくる）", limited: true, rare: "R" },
+    { id: "titanf", name: "チタンフレーム", price: 3500, m: 14, s: 12, b: 16, z: 2, desc: "かるくて丈夫なレアなふち（ベルトで流れてくる）", limited: true, rare: "R" },
+    { id: "carbonf", name: "カーボンフレーム", price: 3600, m: 16, s: 10, b: 16, z: 2, desc: "黒くて硬いレアなふち（ベルトで流れてくる）", limited: true, rare: "R" },
+    { id: "ltd", name: "限定 ゆうゴールドフレーム", price: 5000, m: 12, s: 12, b: 16, z: 2, desc: "ゆう番くじ E賞の限定品。金色に輝く、特別なふち", limited: true },
+    { id: "rubyf", name: "ルビーフレーム", price: 9000, m: 18, s: 14, b: 24, z: 2, desc: "赤い宝石のスーパーレアなふち（ベルトで流れてくる）", limited: true, rare: "SR" },
+    { id: "mithril", name: "ミスリルフレーム", price: 9500, m: 18, s: 16, b: 22, z: 2, desc: "青白く光るスーパーレアなふち（ベルトで流れてくる）", limited: true, rare: "SR" },
+    { id: "aurora", name: "オーロラフレーム", price: 17000, m: 24, s: 20, b: 28, z: 3, desc: "虹色にゆれるウルトラレアなふち（ベルトで流れてくる）", limited: true, rare: "UR" },
+    { id: "blackhole", name: "ブラックホールフレーム", price: 20000, m: 30, s: 26, b: 36, z: 4, desc: "すべてを吸い込む、トップレアなふち（ベルトで流れてくる）", limited: true, rare: "LR" }
   ],
   sole: [
     { id: "bare", name: "そのまま", price: 0, m: 0, s: 0, b: 0, z: 0, desc: "なにも付けていない" },
@@ -5377,7 +6537,14 @@ export const KESHI_PARTS = {
     { id: "wax", name: "ワックス", price: 250, m: -2, s: 14, b: 0, z: 0, desc: "よくすべる" },
     { id: "teflon", name: "テフロンシート", price: 1000, m: -4, s: 24, b: 0, z: 0, desc: "ものすごくすべる" },
     { id: "air", name: "エアクッション底", price: 2200, m: -6, s: 28, b: 4, z: 0, desc: "ほとんど摩擦がない" },
-    { id: "ltd", name: "限定 ゆうジェットソール", price: 5000, m: -6, s: 30, b: 6, z: 0, desc: "ゆう番くじ E賞の限定品。ジェット噴射のようにすべる底", limited: true }
+    { id: "gelsole", name: "ジェルソール", price: 3100, m: -4, s: 30, b: 10, z: 0, desc: "ぷるぷるですべるレアな底（ベルトで流れてくる）", limited: true, rare: "R" },
+    { id: "hover", name: "ホバーソール", price: 3400, m: -6, s: 34, b: 6, z: 0, desc: "空気で浮くようにすべるレアな底（ベルトで流れてくる）", limited: true, rare: "R" },
+    { id: "roller", name: "ローラーソール", price: 3500, m: -6, s: 32, b: 8, z: 0, desc: "コロコロ転がるレアな底（ベルトで流れてくる）", limited: true, rare: "R" },
+    { id: "ltd", name: "限定 ゆうジェットソール", price: 5000, m: -6, s: 30, b: 6, z: 0, desc: "ゆう番くじ E賞の限定品。ジェット噴射のようにすべる底", limited: true },
+    { id: "linear", name: "リニアソール", price: 9000, m: -8, s: 42, b: 8, z: 0, desc: "磁石の力ですべるスーパーレアな底（ベルトで流れてくる）", limited: true, rare: "SR" },
+    { id: "plasma", name: "プラズマソール", price: 9200, m: -8, s: 44, b: 10, z: 0, desc: "びりびり光るスーパーレアな底（ベルトで流れてくる）", limited: true, rare: "SR" },
+    { id: "zero", name: "ゼロ摩擦ソール", price: 16000, m: -10, s: 52, b: 10, z: 0, desc: "まったく摩擦がないウルトラレアな底（ベルトで流れてくる）", limited: true, rare: "UR" },
+    { id: "antigrav", name: "反重力ソール", price: 20000, m: -14, s: 66, b: 14, z: 0, desc: "机から浮くように進む、トップレアな底（ベルトで流れてくる）", limited: true, rare: "LR" }
   ],
   weight: [
     { id: "none", name: "なし", price: 0, m: 0, s: 0, b: 0, z: 0, desc: "おもりなし" },
@@ -5385,12 +6552,19 @@ export const KESHI_PARTS = {
     { id: "bolt", name: "ボルト", price: 300, m: 14, s: 0, b: 0, z: -1, desc: "しっかり重くなる" },
     { id: "lead", name: "鉛のおもり", price: 1200, m: 24, s: -2, b: 0, z: -2, desc: "かなり重くなる" },
     { id: "gold", name: "金のおもり", price: 3000, m: 32, s: 0, b: 4, z: -3, desc: "いちばん重い" },
-    { id: "ltd", name: "限定 ゆうオリハルコン", price: 5000, m: 34, s: 0, b: 6, z: -3, desc: "ゆう番くじ E賞の限定品。伝説の金属でできた、いちばん重いおもり", limited: true }
+    { id: "mercury", name: "水銀のおもり", price: 3600, m: 36, s: 0, b: 6, z: -3, desc: "とろりと重いレアなおもり（ベルトで流れてくる）", limited: true, rare: "R" },
+    { id: "tungsten", name: "タングステン", price: 3800, m: 40, s: 0, b: 5, z: -3, desc: "とても重いレアなおもり（ベルトで流れてくる）", limited: true, rare: "R" },
+    { id: "diamondw", name: "ダイヤのおもり", price: 4200, m: 38, s: 0, b: 10, z: -3, desc: "きらきら光るレアなおもり（ベルトで流れてくる）", limited: true, rare: "R" },
+    { id: "ltd", name: "限定 ゆうオリハルコン", price: 5000, m: 34, s: 0, b: 6, z: -3, desc: "ゆう番くじ E賞の限定品。伝説の金属でできた、いちばん重いおもり", limited: true },
+    { id: "platinum", name: "プラチナのおもり", price: 10000, m: 50, s: 0, b: 8, z: -4, desc: "ずっしり重いスーパーレアなおもり（ベルトで流れてくる）", limited: true, rare: "SR" },
+    { id: "osmium", name: "オスミウム", price: 10500, m: 54, s: 0, b: 6, z: -4, desc: "世界でいちばん重い金属のひとつ、スーパーレアなおもり（ベルトで流れてくる）", limited: true, rare: "SR" },
+    { id: "neutron", name: "中性子星のかけら", price: 18000, m: 64, s: 0, b: 12, z: -5, desc: "ありえないほど重いウルトラレアなおもり（ベルトで流れてくる）", limited: true, rare: "UR" },
+    { id: "blackholew", name: "ブラックホールのかけら", price: 20000, m: 80, s: 0, b: 16, z: -6, desc: "ありえない重さの、トップレアなおもり（ベルトで流れてくる）", limited: true, rare: "LR" }
   ]
 };
 /* limited：ゆう番くじ E賞の限定品。ショップでは買えない・ゆうマートでも売れない。持っている人の一覧にだけ出る（price は、無料のパーツと区別するための目安） */
 /* カバーの限定カラー（ゆう番くじ F賞）：番号は 8〜11。持っている人だけ選べる */
-export const KESHI_LIMITED_COLORS = [{ code: "gold", name: "ゴールド" }, { code: "silver", name: "シルバー" }, { code: "rainbow", name: "レインボー" }, { code: "blackgold", name: "ブラックゴールド" }];
+export const KESHI_LIMITED_COLORS = [{ code: "gold", name: "ゴールド" }, { code: "silver", name: "シルバー" }, { code: "rainbow", name: "レインボー" }, { code: "blackgold", name: "ブラックゴールド" }, { code: "legend", name: "レジェンド" }];   // legend：ラストワン賞の伝説セットだけ（番号 12）
 const KESHI_COLOR_COUNT = KESHI_COLORS.length + KESHI_LIMITED_COLORS.length;
 const keshiColorOwned = (owned, idx) => idx < KESHI_COLORS.length || owned.includes(`color:${KESHI_LIMITED_COLORS[idx - KESHI_COLORS.length].code}`);
 const KESHI_PART_BY = Object.fromEntries(KESHI_SLOTS.map((k) => [k, Object.fromEntries(KESHI_PARTS[k].map((p) => [p.id, p]))]));
@@ -5399,12 +6573,29 @@ export const KESHI_DEFAULT_EQ = Object.freeze({ body: "plain", edge: "paper", so
    画面（yukeshi-core.js の keshiStatsView）も同じ計算をする。 */
 export const KESHI_USED_RATE = 0.92;
 const keshiBaseId = (id) => String(id).replace(/~u$/, "");
+/* ミューテーション（ベルトコンベアで、ときどき流れてくる特別なパーツ）：id の後ろに @g（ゴールド）・@d（ダイヤ）・@r（レインボー）を付けて表す（例：pro@g）。
+   増える点数が×1.25・×1.5・×2 になり、値段は ×2・×4・×10（ただし、20,000 コインまで）。減る点数はそのまま。ゆうマートでは売れない。画面（yukeshi-core.js の keshiBeltItemView）も同じ計算をする */
+export const KESHI_MUT = { g: { name: "ゴールド", stat: 1.25, price: 2 }, d: { name: "ダイヤ", stat: 1.5, price: 4 }, r: { name: "レインボー", stat: 2, price: 10 } };
+/* ベルトコンベアに流れるパーツの値段の上限（ミューテーション付きも、この値段まで） */
+export const KESHI_PRICE_CAP = 20000;
+export const KESHI_MUT_RATES = { r: 0.001, d: 0.005, g: 0.02 };   // これも、1分に60個になったので、確率を0.8倍にした
+const keshiMutOf = (id) => { const m = /@([gdr])$/.exec(String(id)); return m ? m[1] : ""; };
 const keshiIsUsedId = (id) => /~u$/.test(String(id));
 const keshiUsedCache = new Map();
 function keshiPartOf(slot, id) {
   if (typeof id !== "string") return null;
-  const base = KESHI_PART_BY[slot]?.[keshiBaseId(id)];
+  const mut = keshiMutOf(id);
+  const base = KESHI_PART_BY[slot]?.[mut ? id.slice(0, -2) : keshiBaseId(id)];
   if (!base) return null;
+  if (mut) {
+    if (base.price === 0) return null;   // 無料のパーツには、ミューテーションがない
+    const key = `${slot}:${id}`;
+    if (!keshiUsedCache.has(key)) {
+      const D = KESHI_MUT[mut], up = (v) => (v > 0 ? Math.round(v * D.stat) : v);
+      keshiUsedCache.set(key, { ...base, id, name: `${D.name}${base.name}`, m: up(base.m), s: up(base.s), b: up(base.b), z: up(base.z), price: Math.min(KESHI_PRICE_CAP, base.price * D.price), mut });
+    }
+    return keshiUsedCache.get(key);
+  }
   if (!keshiIsUsedId(id)) return base;
   if (base.price === 0) return null;   // 無料のパーツには中古がない
   const key = `${slot}:${id}`;
@@ -5429,12 +6620,19 @@ async function keshiGate(deps, uid) {
   return keshi || slotIsTopAdmin(deps, uid) ? null : { status: 403, error: "not_published" };
 }
 /* 消しゴムの書類（yuslotKeshi/{uid}）の中身を、安全な形にそろえる（持っていないパーツは付いていないことにする） */
+/* 消しゴムの名前：10文字まで。改行などの制御文字は取る */
+export const KESHI_NAME_MAX = 10;
+function keshiCleanName(v) {
+  if (typeof v !== "string") return "";
+  const t = v.normalize("NFKC").replace(/[\u0000-\u001f\u007f\u200b-\u200f\u2028\u2029\ufeff]/g, "").trim();
+  return Array.from(t).slice(0, KESHI_NAME_MAX).join("");
+}
 function keshiParse(d) {
   const owned = Array.isArray(d.owned) ? d.owned.filter((x) => typeof x === "string") : [];
   const eq = { ...KESHI_DEFAULT_EQ };
   KESHI_SLOTS.forEach((slot) => { const id = d.eq?.[slot]; if (typeof id === "string" && keshiPartOf(slot, id) && (keshiIsFree(slot, id) || owned.includes(`${slot}:${id}`))) eq[slot] = id; });
   const color = Number.isInteger(d.color) && d.color >= 0 && d.color < KESHI_COLOR_COUNT && keshiColorOwned(owned, d.color) ? d.color : 0;
-  return { owned, eq, color, league: d.league === true };
+  return { owned, eq, color, league: d.league === true, name: keshiCleanName(d.name), title: owned.includes("title:legend") ? "legend" : "" };
 }
 async function keshiLoad(deps, uid) {
   const raw = await deps.firestore.getRaw(`yuslotKeshi/${uid}`);
@@ -5445,14 +6643,16 @@ function keshiView(cur, coins, now) {
   KESHI_SLOTS.forEach((slot) => {
     have[slot] = KESHI_PARTS[slot].filter((p) => p.price === 0 || cur.owned.includes(`${slot}:${p.id}`)).map((p) => p.id);
     KESHI_PARTS[slot].forEach((p) => { if (p.price > 0 && cur.owned.includes(`${slot}:${p.id}~u`)) have[slot].push(`${p.id}~u`); });   // 中古のパーツ
+    keshiOwnedMut(cur, slot).forEach((id) => have[slot].push(id));   // ミューテーションのパーツ
   });
   const colorsHave = Array.from({ length: KESHI_COLOR_COUNT }, (_, i) => i).filter((i) => keshiColorOwned(cur.owned, i));
-  return { ok: true, coins, have, eq: cur.eq, color: cur.color, colorsHave, stats: keshiStats(cur.eq), serverNowMs: now };
+  return { ok: true, coins, have, eq: cur.eq, color: cur.color, name: cur.name || "", title: cur.title || "", colorsHave, stats: keshiStats(cur.eq), serverNowMs: now };
 }
 /* 持っている中古のパーツは、その人の一覧に（新品の後ろに）足す */
+const keshiOwnedMut = (cur, slot) => (cur ? cur.owned.filter((o) => o.startsWith(`${slot}:`) && keshiMutOf(o)).map((o) => o.slice(slot.length + 1)).filter((id) => keshiPartOf(slot, id)) : []);
 const keshiTable = (cur) => {
   const shown = (slot) => KESHI_PARTS[slot].filter((p) => !p.limited || (cur && cur.owned.includes(`${slot}:${p.id}`)));   // 限定品は、持っている人にだけ見える
-  const parts = cur ? Object.fromEntries(KESHI_SLOTS.map((slot) => [slot, [...shown(slot), ...KESHI_PARTS[slot].filter((p) => p.price > 0 && !p.limited && cur.owned.includes(`${slot}:${p.id}~u`)).map((p) => ({ ...keshiPartOf(slot, `${p.id}~u`), price: 0 }))]])) : Object.fromEntries(KESHI_SLOTS.map((slot) => [slot, shown(slot)]));
+  const parts = cur ? Object.fromEntries(KESHI_SLOTS.map((slot) => [slot, [...shown(slot), ...KESHI_PARTS[slot].filter((p) => p.price > 0 && (!p.limited || p.rare) && cur.owned.includes(`${slot}:${p.id}~u`)).map((p) => ({ ...keshiPartOf(slot, `${p.id}~u`), price: 0 })), ...keshiOwnedMut(cur, slot).map((id) => ({ ...keshiPartOf(slot, id), price: 0 }))]])) : Object.fromEntries(KESHI_SLOTS.map((slot) => [slot, shown(slot)]));
   return { slots: KESHI_SLOTS, parts, colors: KESHI_COLORS, limitedColors: KESHI_LIMITED_COLORS.map((c) => c.name), base: KESHI_BASE, usedRate: KESHI_USED_RATE };
 };
 async function keshiState(deps, uid, body) {
@@ -5462,7 +6662,7 @@ async function keshiState(deps, uid, body) {
   if (me.error) return me.error;
   const cur = await keshiLoad(deps, uid);
   /* league：ショップの「最強決定戦」の大きなバナー用（エントリー済みか・賞金・開催の始まり）。追加の読み取りはない */
-  return { ...keshiView(cur, Number(decodeFields(me.raw.fields).coins || 0), deps.now()), table: keshiTable(cur), league: { entered: cur.league === true, prizes: KESHI_LEAGUE_PRIZES, sets: KESHI_LEAGUE_SETS, firstMs: KESHI_LEAGUE_FIRST_MS } };
+  return { ...keshiView(cur, Number(decodeFields(me.raw.fields).coins || 0), deps.now()), belt: true, table: keshiTable(cur), league: { entered: cur.league === true, prizes: KESHI_LEAGUE_PRIZES, sets: KESHI_LEAGUE_SETS, firstMs: KESHI_LEAGUE_FIRST_MS } };
 }
 function keshiWrite(deps, uid, cur, fields) {
   const fs = deps.firestore;
@@ -5508,8 +6708,8 @@ async function keshiBuyMany(deps, uid, body) {
   const me = await loadMyUser(deps.firestore, uid, body?.username);
   if (me.error) return me.error;
   const cur = await keshiLoad(deps, uid);
-  if (Object.entries(picks).some(([slot, id]) => (keshiIsUsedId(id) || KESHI_PART_BY[slot][id]?.limited) && !cur.owned.includes(`${slot}:${id}`))) return { status: 409, error: "not_owned" };   // 中古はゆうマートで、限定品はゆう番くじで手に入れるもの。ショップでは買えない
-  const buy = Object.entries(picks).filter(([slot, id]) => !keshiIsUsedId(id) && !keshiIsFree(slot, id) && !cur.owned.includes(`${slot}:${id}`));
+  if (Object.entries(picks).some(([slot, id]) => (keshiIsUsedId(id) || keshiMutOf(id) || KESHI_PART_BY[slot][id]?.limited) && !cur.owned.includes(`${slot}:${id}`))) return { status: 409, error: "not_owned" };   // 中古はゆうマートで、限定品はゆう番くじで手に入れるもの。ショップでは買えない
+  const buy = Object.entries(picks).filter(([slot, id]) => !keshiIsUsedId(id) && !keshiMutOf(id) && !keshiIsFree(slot, id) && !cur.owned.includes(`${slot}:${id}`));
   const total = buy.reduce((sum, [slot, id]) => sum + KESHI_PART_BY[slot][id].price, 0);
   const coins = Number(decodeFields(me.raw.fields).coins || 0);
   if (buy.length && coins < total) return { status: 409, error: "insufficient_coins" };
@@ -5521,6 +6721,90 @@ async function keshiBuyMany(deps, uid, body) {
   catch (error) { if (isRetryableCommitError(error)) return { status: 409, error: "busy" }; throw error; }
   return { ...keshiView({ ...cur, owned, eq }, coins - total, deps.now()), bought: buy.map(([slot, id]) => ({ slot, part: id, price: KESHI_PART_BY[slot][id].price })), spent: total };
 }
+/* =========================================================
+   🍣 パーツを探す（回転寿司のベルトコンベア）
+   ・1秒ごとに1つ（1分に60個）、パーツが流れてきて、画面の長い曲がったレーンを流れる端まで流れると消える。流れてくるパーツは、端末ごとの種と時刻で、端末の中で決まる（端末ごとに違う。サーバーは、開くときに種を1つ渡すだけ。保存も読み取りもなし）。
+   ・ほとんどは、ショップにあるふつうのパーツ。ときどき、レア（R）・スーパーレア（SR）・ウルトラレア（UR）・トップレア（LR。ほとんど出ない）の、高くて強いパーツ（ここでしか買えない）が流れる。
+   ・買えるのは、いま流れているパーツだけ（買うときに、サーバーが、種の署名と、その時刻のパーツかどうかを確かめる）。買っただけでは付けない（付けるのは、改造の画面）。
+   ・ベータ版として、消しバトが公開されていればだれでも使える。
+========================================================= */
+export const KESHI_BELT = { tickMs: 1000, travelMs: 40000, tokenMs: 6 * 3600000, graceMs: 3000, rates: { LR: 0.0000332, UR: 0.0005, SR: 0.004, R: 0.02 } };   // 1秒ごとに1つ（1分に60個）。travelMs：買える時間の目安（画面で流れている時間より長い）。1分あたりに出るレアの数は、前（1分に48個）と同じになるように、確率を0.8倍にした
+/* 流れるパーツは、端末ごとの「種」と時刻から決まる。種は、ベルトを開くときにサーバーが1つ渡す（署名つき）ので、端末ごとに流れるパーツが違う。
+   画面（yukeshi-core.js の keshiBeltItemView）も同じ計算をして、流れるパーツを端末の中で決める（毎回サーバーに聞かない）。
+   買うときは、種の署名・時刻・パーツが合っているかを、サーバーが確かめる */
+function keshiHash01(k, seed, n) {
+  let h = (Math.imul(k | 0, 2654435761) ^ Math.imul(((seed | 0) + n) | 0, 40503)) >>> 0;
+  h = Math.imul(h ^ (h >>> 16), 2246822507) >>> 0;
+  h = Math.imul(h ^ (h >>> 13), 3266489909) >>> 0;
+  h = (h ^ (h >>> 16)) >>> 0;
+  return h / 4294967296;
+}
+const keshiBeltPool = (rare) => KESHI_SLOTS.flatMap((slot) => KESHI_PARTS[slot].filter((p) => (rare ? p.rare === rare : p.price > 0 && !p.limited)).map((p) => ({ slot, p })));
+const keshiBeltPartPublic = ({ slot, p }) => ({ slot, id: p.id, name: p.name, price: p.price, m: p.m, s: p.s, b: p.b, z: p.z, desc: p.desc });
+export const keshiBeltPoolPublic = () => Object.fromEntries(["N", "R", "SR", "UR", "LR"].map((r) => [r, keshiBeltPool(r === "N" ? null : r).map(keshiBeltPartPublic)]));
+export function keshiBeltItem(seed, tick) {
+  const r = keshiHash01(tick, seed, 1), { LR, UR, SR, R } = KESHI_BELT.rates;
+  const rarity = r < LR ? "LR" : r < LR + UR ? "UR" : r < LR + UR + SR ? "SR" : r < LR + UR + SR + R ? "R" : "N";
+  const pool = keshiBeltPool(rarity === "N" ? null : rarity);
+  const pick = pool[Math.min(pool.length - 1, Math.floor(keshiHash01(tick, seed, 2) * pool.length))];
+  const mr = keshiHash01(tick, seed, 3), M = KESHI_MUT_RATES;
+  const mut = mr < M.r ? "r" : mr < M.r + M.d ? "d" : mr < M.r + M.d + M.g ? "g" : "";
+  return { tick, startMs: tick * KESHI_BELT.tickMs, slot: pick.slot, rarity, mut, part: mut ? keshiPartOf(pick.slot, `${pick.p.id}@${mut}`) : pick.p };
+}
+/* ベータ版：消しバトが公開されていれば、だれでも使える */
+const keshiBeltGate = (deps, uid) => keshiGate(deps, uid);
+/* ベルトを開く：端末ごとの種（署名つき）と、流れるパーツの一覧・割合・速さを渡す。Firestore は読まない */
+async function keshiBelt(deps, uid) {
+  const g = await keshiBeltGate(deps, uid);
+  if (g) return g;
+  const now = deps.now(), B = KESHI_BELT;
+  const seed = Math.floor((deps.random || Math.random)() * 4294967296) | 0, expiresMs = now + B.tokenMs;
+  const token = await slotSignSession({ k: "keshiBelt", u: uid, s: seed, e: expiresMs }, deps.slotSecret);
+  return { ok: true, token, seed, expiresMs, pool: keshiBeltPoolPublic(), rates: B.rates, mutRates: KESHI_MUT_RATES, mutDefs: KESHI_MUT, priceCap: KESHI_PRICE_CAP, tickMs: B.tickMs, travelMs: B.travelMs, serverNowMs: now };
+}
+async function keshiBeltBuy(deps, uid, body) {
+  const g = await keshiBeltGate(deps, uid);
+  if (g) return g;
+  const tick = Number(body?.tick), slot = String(body?.slot || ""), id = String(body?.part || "");
+  if (!Number.isInteger(tick)) return { status: 400, error: "bad_request" };
+  const tk = await slotVerifySession(body?.token, deps.slotSecret), now = deps.now();
+  if (!tk || tk.k !== "keshiBelt" || tk.u !== uid || !Number.isInteger(tk.s)) return { status: 400, error: "bad_request" };
+  if (now > tk.e) return { status: 409, error: "expired" };
+  const it = keshiBeltItem(tk.s, tick);
+  if (it.slot !== slot || it.part.id !== id) return { status: 400, error: "bad_request" };
+  if (now < it.startMs || now >= it.startMs + KESHI_BELT.travelMs + KESHI_BELT.graceMs) return { status: 409, error: "gone" };   // もう流れていった（まだ流れてきていない）
+  const part = it.part;
+  const me = await loadMyUser(deps.firestore, uid, body?.username);
+  if (me.error) return me.error;
+  const cur = await keshiLoad(deps, uid);
+  if (cur.owned.includes(`${slot}:${id}`)) return { status: 409, error: "already_owned" };
+  const coins = Number(decodeFields(me.raw.fields).coins || 0);
+  if (coins < part.price) return { status: 409, error: "insufficient_coins" };
+  if (await lotterySeatedElsewhere(deps, uid, now)) return { status: 409, error: "seated" };
+  const owned = [...cur.owned, `${slot}:${id}`];
+  const writes = keshiWrite(deps, uid, cur, { owned, eq: cur.eq, color: cur.color, n: me.name });
+  writes.unshift({ update: { name: deps.firestore.docName(`users/${me.name}`), fields: { coins: restInt(coins - part.price) } }, updateMask: { fieldPaths: ["coins"] }, currentDocument: { updateTime: me.raw.updateTime } });
+  try { await deps.firestore.commit(writes); }
+  catch (error) { if (isRetryableCommitError(error)) return { status: 409, error: "busy" }; throw error; }
+  return { ...keshiView({ ...cur, owned }, coins - part.price, now), table: keshiTable({ ...cur, owned }), bought: { slot, part: id, price: part.price } };
+}
+
+/* 消しゴムに名前をつける（10文字まで。空にすると名前なし）。使えない言葉は断る */
+async function keshiName(deps, uid, body) {
+  const g = await keshiGate(deps, uid);
+  if (g) return g;
+  if (typeof body?.name !== "string" || Array.from(body.name.normalize("NFKC").trim()).length > KESHI_NAME_MAX) return { status: 400, error: "bad_request" };
+  const name = keshiCleanName(body.name);
+  if (isNgText(name)) return { status: 400, error: "ng_word" };
+  const me = await loadMyUser(deps.firestore, uid, body?.username);
+  if (me.error) return me.error;
+  const cur = await keshiLoad(deps, uid);
+  const writes = keshiWrite(deps, uid, cur, { owned: cur.owned, eq: cur.eq, color: cur.color, n: me.name, name });
+  try { await deps.firestore.commit(writes); }
+  catch (error) { if (isRetryableCommitError(error)) return { status: 409, error: "busy" }; throw error; }
+  return { ...keshiView({ ...cur, name }, Number(decodeFields(me.raw.fields).coins || 0), deps.now()), saved: true };
+}
+
 /* 付けるパーツと色を決める（持っているものだけ） */
 async function keshiEquip(deps, uid, body) {
   const g = await keshiGate(deps, uid);
@@ -5566,9 +6850,10 @@ async function keshiEquip(deps, uid, body) {
 export const MART = {
   feePct: 10, maxOpen: 10, listMs: 3 * 86400000, offerMs: 24 * 3600000, maxListings: 1500, maxJson: 900000,
   usedMarket: 0.75,        // 中古の相場＝ショップの値段 × 0.75
-  npcMaxPay: 4000,         // NPC が1件に払う（値下げ依頼・買い取り）上限
+  npcMaxPay: Number.MAX_SAFE_INTEGER,   // NPC が1件に払う上限：パーツは上限なし（定価の1.1倍まで買う）
+  npcPrizeMaxPay: 4000,    // 番くじ景品だけは、コインが増えすぎないように 4000 まで
   npcSlots: 14, npcPeriodsH: [4, 6, 8, 12],
-  npcBuyMax: 1.05, npcBuyChance: 0.55, npcOfferChance: 0.7,
+  npcBuyMax: 1.1, npcBuyChance: 1, npcOfferChance: 1,   // パーツ：定価の1.1倍までなら、必ず買う（出品から30分以内）
   highPrice: 3000, highRatio: 3, repeatPair: 3, logMax: 120, doneMax: 60,
   kakuLeadMs: 10 * 60000,   // 確変枠：枠の始まりの何ミリ秒前まで出品できるか（出品の期限もここまで）
   kakuMaxPerDay: 3,         // 確変枠：1人が1日に持てる枠（買って増やせる上限）
@@ -5578,7 +6863,12 @@ export const MART = {
 };
 const martFee = (price) => Math.floor(price / 100) * MART.feePct + Math.floor(((price % 100) * MART.feePct) / 100);   // price × 10% の切り捨て（とても大きな値段でも、ずれない計算）
 const martParts = () => KESHI_SLOTS.flatMap((slot) => KESHI_PARTS[slot].filter((p) => p.price > 0 && !p.limited).map((p) => ({ slot, id: p.id, price: p.price })));
-const martRef = (slot, id) => { const p = KESHI_PART_BY[slot]?.[keshiBaseId(id)]; return p && p.price > 0 ? Math.round(p.price * MART.usedMarket) : 0; };
+/* ゆうマートで売り買いできるパーツ：ショップのパーツと、ベルトコンベアのパーツ（レア・ミューテーション付き）。E賞などの限定品は、売れない（無料の初期パーツも売れない）。
+   ミューテーション付きは、中古にならず、そのままの姿で買った人の持ち物に入る（買った人の持ち物でも、ミューテーションのまま） */
+const martBasePart = (slot, id) => KESHI_PART_BY[slot]?.[keshiMutOf(id) ? String(id).slice(0, -2) : keshiBaseId(id)];
+const martPartSellable = (slot, id) => { const b = martBasePart(slot, id); return !!b && b.price > 0 && (!b.limited || !!b.rare) && !!keshiPartOf(slot, String(id)); };
+const martSoldId = (id) => (keshiMutOf(id) ? String(id) : `${keshiBaseId(id)}~u`);   // 売れたあとの、買った人の持ち物の id
+const martRef = (slot, id) => { const p = martPartSellable(slot, id) ? keshiPartOf(slot, String(id)) : null; return p && p.price > 0 ? Math.round(p.price * MART.usedMarket) : 0; };
 /* 出品の相場（種類ごと）。k：part（パーツ）／kaku（確変枠）／prize（番くじ景品） */
 function martRefOf(L) {
   if (L.k === "kaku") return Math.round((L.se - L.ss >= 20 * 60000 ? MART.kakuRef.long : MART.kakuRef.short) * (kakuIsWeekend(L.day) ? MART.kakuRef.weekend : 1));
@@ -5623,24 +6913,33 @@ function martNpcById(id, now, sold) {
   return martNpcListing(j, e, startMs, endMs);
 }
 
-/* NPC が、人の出品にどうするか（すべて出品の id と時刻だけで決まる）。買い取り：buyAt を過ぎたら売れる。値下げ依頼：offerAt〜offerAt+24時間に出る */
-function martNpcPlan(L) {
+/* NPC が、人の出品にどうするか（すべて出品の id と時刻だけで決まる）。
+   ・値下げ交渉：どの出品にも、出品の直後（30秒後）から、NPC が値下げの依頼を出す。受ける・断るは出品者しだい（24時間）。
+   ・買い取り：定価の1.1倍以下（景品は相場の0.7倍以下）なら、出品の5〜30分後に、値下げしなくても出品の値段のまま必ず買う。 */
+function martNpcParams(L) {
   if (L.k === "kaku" || L.au) return null;   // 確変枠・オークションは、NPC は固定価格で買わない（オークションは入札で参加する）
   const ref = martRefOf(L);
   if (!ref) return null;
-  const P = L.k === "prize" ? MART.prizeNpc : { buyMax: MART.npcBuyMax, lo: 0.8, span: 0.2 };
-  if (L.price <= Math.floor(ref * P.buyMax) && L.price <= MART.npcMaxPay) {
-    if (martUnit(L.i, 11) >= MART.npcBuyChance) return null;
-    return { type: "buy", at: L.t + 5 * 60000 + Math.floor(martUnit(L.i, 21) * 85 * 60000), q: L.price, name: martNpcName(L.i, 31) };
-  }
-  if (martUnit(L.i, 12) >= MART.npcOfferChance) return null;
-  const q = Math.min(MART.npcMaxPay, Math.max(10, Math.round((ref * (P.lo + P.span * martUnit(L.i, 13))) / 10) * 10));
+  const P = L.k === "prize" ? MART.prizeNpc : { buyMax: MART.npcBuyMax, lo: 0.8, span: 0.2 }, maxPay = L.k === "prize" ? MART.npcPrizeMaxPay : MART.npcMaxPay;
+  return { ref, P, maxPay, buyOk: L.price <= Math.floor(ref * P.buyMax) && L.price <= maxPay };
+}
+function martNpcBuyPlan(L) {
+  const c = martNpcParams(L);
+  if (!c || !c.buyOk || martUnit(L.i, 11) >= MART.npcBuyChance) return null;
+  return { type: "buy", at: L.t + 5 * 60000 + Math.floor(martUnit(L.i, 21) * 25 * 60000), q: L.price, name: martNpcName(L.i, 31) };
+}
+function martNpcOfferPlan(L) {
+  const c = martNpcParams(L);
+  if (!c || martUnit(L.i, 12) >= MART.npcOfferChance) return null;
+  // 買い取りの対象の出品は、出品の値段の85〜95%（値下げ交渉）。それより高い出品は、相場の80〜100%（景品は相場の50〜65%）
+  const base = c.buyOk ? L.price * (0.85 + 0.1 * martUnit(L.i, 13)) : c.ref * (c.P.lo + c.P.span * martUnit(L.i, 13));
+  const q = Math.min(c.maxPay, Math.max(10, Math.round(base / 10) * 10));
   if (q >= L.price) return null;
-  const at = L.t + 10 * 60000 + Math.floor(martUnit(L.i, 22) * 3 * 3600000);
+  const at = L.t + 30000;
   return { type: "offer", at, until: at + MART.offerMs, q, name: martNpcName(L.i, 32) };
 }
-const martNpcBought = (L, now) => { const p = martNpcPlan(L); return p && p.type === "buy" && now >= p.at && p.at < L.e ? p : null; };
-const martNpcOffer = (L, now) => { const p = martNpcPlan(L); return p && p.type === "offer" && now >= p.at && now < p.until && now < L.e && !(L.dn || []).includes("npc") ? p : null; };
+const martNpcBought = (L, now) => { const p = martNpcBuyPlan(L); return p && now >= p.at && p.at < L.e ? p : null; };
+const martNpcOffer = (L, now) => { const p = martNpcOfferPlan(L); return p && now >= p.at && now < p.until && now < L.e && !(L.dn || []).includes("npc") ? p : null; };
 
 /* ----- 保存（martIndex/open） ----- */
 let martCache = { at: 0, cur: null };
@@ -5684,7 +6983,7 @@ const martLive = (L, now) => now < L.e && !martNpcBought(L, now);
 const martHasEnded = (m, now) => m.L.some((x) => x.au && now >= x.e) || Object.keys(m.NA).some((id) => { const r = martNpcAuctionById(id, now); return !r || r.ended; });
 const martNames = () => {
   const out = {};
-  KESHI_SLOTS.forEach((slot) => { out[slot] = KESHI_PARTS[slot].filter((p) => p.price > 0 && !p.limited).map((p) => ({ id: p.id, name: p.name, price: p.price, ref: martRef(slot, p.id), m: p.m, s: p.s, b: p.b, z: p.z })); });
+  KESHI_SLOTS.forEach((slot) => { out[slot] = KESHI_PARTS[slot].filter((p) => p.price > 0 && (!p.limited || p.rare)).map((p) => ({ id: p.id, name: p.name, price: p.price, ref: martRef(slot, p.id), m: p.m, s: p.s, b: p.b, z: p.z })); });
   return out;
 };
 const martView = (L, now, bids) => {
@@ -5693,7 +6992,7 @@ const martView = (L, now, bids) => {
   if (L.au) { const au = martAucView(L, L.na ? bids : L.au.bids || [], now); head.price = au.cur; head.au = au; }
   if (L.k === "kaku") return { ...head, day: L.day, ss: L.ss, se: L.se, machine: kakuMachineFor(L.day), ...(L.dutch ? { dutch: L.dutch } : {}) };
   if (L.k === "prize") return { ...head, pid: L.pid, prize: L.pz };
-  return { ...head, slot: L.slot, part: `${keshiBaseId(L.part)}~u` };   // 売れたら中古になるので、中古の姿で見せる
+  return { ...head, slot: L.slot, part: martSoldId(L.part) };   // 売れたら中古になるので、中古の姿で見せる（ミューテーション付きは、そのまま）
 };
 
 /* 一覧：だれでも見られる。読み取りは martIndex/open の1回だけ（数秒はメモリのものを使う） */
@@ -5710,7 +7009,7 @@ async function martStatus(deps, uid) {
     ...martNpcAuctions(now).map((A) => { const D = martNpcDeal(A, cur.m.ND, now); return { ...martView(D, now, cur.m.NA[A.id] || []), ...(D.deal ? { dealMine: D.deal.u === uid } : {}) }; }),
     ...(await martKakuNpcListings(deps, now)).map((L) => { const D = martNpcDeal(L, cur.m.ND, now); return { ...martView(D, now), ...(D.deal ? { dealMine: D.deal.u === uid } : {}) }; })
   ].sort((a, b) => b.t - a.t);
-  return { ok: true, serverNowMs: now, paused: cur.m.paused, isTopAdmin: admin, listings: list, mineCount: mine.length, table: martNames(), usedRate: KESHI_USED_RATE, feePct: MART.feePct, maxOpen: MART.maxOpen, auctionHours: MART.auc.hours };
+  return { ok: true, serverNowMs: now, paused: cur.m.paused, isTopAdmin: admin, listings: list, mineCount: mine.length, table: martNames(), mutDefs: KESHI_MUT, usedRate: KESHI_USED_RATE, feePct: MART.feePct, maxOpen: MART.maxOpen, auctionHours: MART.auc.hours };
 }
 
 /* 自分の画面：残高・出品できるパーツ・自分の出品（来ている値下げ依頼）・売れた記録。NPC に売れた出品は、ここで精算する */
@@ -5740,7 +7039,7 @@ async function martMine(deps, uid, body) {
     }
     const k = await keshiLoad(deps, uid);
     const coins = Number(decodeFields(me.raw.fields).coins || 0);
-    const sellable = k.owned.filter((o) => /^(body|edge|sole|weight):/.test(o)).map((o) => { const [slot, id] = o.split(":"); return { slot, part: id }; }).filter((x) => { const p = KESHI_PART_BY[x.slot]?.[keshiBaseId(x.part)]; return p && p.price > 0 && !p.limited; }).map((x) => ({ ...x, equipped: k.eq[x.slot] === x.part, ref: martRef(x.slot, x.part) }));
+    const sellable = k.owned.filter((o) => /^(body|edge|sole|weight):/.test(o)).map((o) => { const [slot, id] = o.split(":"); return { slot, part: id }; }).filter((x) => martPartSellable(x.slot, x.part)).map((x) => ({ ...x, equipped: k.eq[x.slot] === x.part, ref: martRef(x.slot, x.part) }));
     const listings = cur.m.L.filter((L) => L.u === uid).map((L) => ({
       ...martView(L, now), expired: now >= L.e,
       offers: (L.of || []).filter((o) => now - o.t < MART.offerMs).map((o) => ({ u: o.u, n: o.n, q: o.q, t: o.t })),
@@ -5766,7 +7065,7 @@ async function martList(deps, uid, body) {
   if (!["part", "kaku", "prize"].includes(kind)) return { status: 400, error: "bad_request" };
   if (auction && kind === "kaku") return { status: 409, error: "no_auction" };   // 確変枠はオークションにしない（精算が遅れると、枠が始まってしまうため）
   if (auction && !MART.auc.hours.includes(hours)) return { status: 400, error: "bad_request" };
-  if (kind === "part") { const base = KESHI_PART_BY[String(body?.slot || "")]?.[keshiBaseId(String(body?.part || ""))]; if (!base || base.price === 0 || base.limited || !keshiPartOf(String(body.slot), String(body.part))) return { status: 400, error: "bad_request" }; }
+  if (kind === "part" && !martPartSellable(String(body?.slot || ""), String(body?.part || ""))) return { status: 400, error: "bad_request" };
   if (!Number.isInteger(price) || price < 1 || !Number.isSafeInteger(price)) return { status: 400, error: "bad_price" };   // 値段の上限はない（コインが足りれば、いくらでも）
   const me = await loadMyUser(deps.firestore, uid, body?.username);
   if (me.error) return me.error;
@@ -5840,7 +7139,7 @@ async function martSellable(deps, uid) {
    手数料は売れた値段の 10%（出品した人が受け取るのは残り）。NPC が買うとき、コインはどこからも出ない（NPC に予算はない）。 */
 async function martExecute(deps, mcur, L, price, buyer) {
   const now = deps.now(), fs = deps.firestore, kind = L.k || "part";
-  const base = kind === "part" ? keshiBaseId(L.part) : "", key = `${L.slot}:${base}~u`;
+  const sold = kind === "part" ? martSoldId(L.part) : "", key = `${L.slot}:${sold}`;
   let buyerWrites = [], buyerName = buyer.npc || "", buyerUid = "";
   if (!buyer.npc) {
     const me = await loadMyUser(fs, buyer.uid, buyer.name);
@@ -5884,7 +7183,7 @@ async function martExecute(deps, mcur, L, price, buyer) {
   const err = await martCommit(deps, [...buyerWrites, ...sellerWrites, idx.write]);
   if (err) return err;
   if (L.k === "kaku") kakuDocCache.delete(L.day);
-  return { ok: true, price, fee, item: L.k === "kaku" || L.k === "prize" ? { k: L.k } : { slot: L.slot, part: `${base}~u` } };
+  return { ok: true, price, fee, item: L.k === "kaku" || L.k === "prize" ? { k: L.k } : { slot: L.slot, part: sold } };
 }
 
 async function martBuy(deps, uid, body) {
@@ -6031,7 +7330,7 @@ function martAucPlayerNpc(L) {
   if (L.k === "kaku") return { ev: [], cap: 0 };
   const ref = martRefOf(L);
   if (!ref || martUnit(L.i, 41) >= MART.auc.npcOnPlayer) return { ev: [], cap: 0 };
-  const cap = L.k === "prize" ? Math.min(MART.npcMaxPay, Math.round((ref * (MART.prizeNpc.lo + MART.prizeNpc.span)) / 10) * 10) : Math.min(MART.npcMaxPay, Math.round((ref * MART.auc.npcOnPlayerCap) / 10) * 10);
+  const cap = L.k === "prize" ? Math.min(MART.npcPrizeMaxPay, Math.round((ref * (MART.prizeNpc.lo + MART.prizeNpc.span)) / 10) * 10) : Math.min(MART.npcMaxPay, Math.round((ref * MART.auc.npcOnPlayerCap) / 10) * 10);
   const n = martUnit(L.i, 42) < 0.5 ? 2 : 1;
   return { ev: martAucTimes(L.t, L.au.e0, n, L.i, 43).map((t, k) => ({ t, name: martNpcName(L.i, 44 + k) })), cap };
 }
@@ -6092,7 +7391,7 @@ async function martBid(deps, uid, body) {
   const me = await loadMyUser(deps.firestore, uid, body?.username);
   if (me.error) return me.error;
   if (Number(decodeFields(me.raw.fields).coins || 0) < price) return { status: 409, error: "insufficient_coins" };
-  if (L.k !== "prize") { const k = await keshiLoad(deps, uid); if (k.owned.includes(`${L.slot}:${keshiBaseId(L.part)}~u`)) return { status: 409, error: "already_owned" }; }
+  if (L.k !== "prize") { const k = await keshiLoad(deps, uid); if (k.owned.includes(`${L.slot}:${martSoldId(L.part)}`)) return { status: 409, error: "already_owned" }; }
   const m = structuredClone(mcur.m), bid = { u: uid, n: me.name, q: price, t: now };
   if (na) m.NA[na] = [...bids, bid];
   else { const T = m.L.find((x) => x.i === id); T.au.bids = [...bids, bid]; if (T.e - now <= MART.auc.snipeMs) T.e = now + MART.auc.extendMs; }
@@ -6174,6 +7473,185 @@ async function martNpcTarget(deps, mcur, id, now) {
   if (/^n\d/.test(id)) return martNpcById(id, now, mcur.m.npcSold);
   return null;
 }
+/* =========================================================
+   💬 ゆうマートの商品へのコメント（人の出品にも NPC の出品にも）
+   ・プレイヤーのコメントだけを保存する：martComments/{商品の id} の c（最大30件。古いものから消える）。1件＝80文字まで。
+     書くとき：自分の users・この書類の読み取り＋この書類の書き込み1回（更新時刻の条件つき）。見るとき：この書類の読み取り1回（Worker のメモリに5秒）。
+     人の出品が売れた・終わったあとの書類は、読まれなくなる（exp に「出品の終わりの1日後」を入れてある。Firestore の TTL ポリシーを exp に設定すれば自動で消える）。
+   ・NPC のコメント・返信は、保存しない（商品の id・値段・時刻から、決まった計算で作る＝書き込み0回。同じ商品なら、いつ見ても同じコメントが出る）。
+       ・値段が相場の2倍以上：別々の NPC 10人が「高すぎやろ」系のコメント（最初の1人は出品の1〜5分後、残りは30分ほどのあいだに少しずつ）。
+         1.2〜2倍：1〜3人／0.8〜1.2倍：1人／0.8倍未満：1〜2人。どの出品にも、1〜5分以内に必ず1人は NPC がコメントする。NPC の出品へは、多くても2人。
+       ・プレイヤーのコメントへの返信：NPC の出品では、出品者の NPC が必ず返信（20秒〜3分後）。人の出品では、ときどき（約35%）別の NPC が返信（人への返信には返信しない）。
+   ・通知：人の出品にコメントが付いたら、出品者にプッシュ通知（1出品につき10分に1回まで）。返信された人にも（同じく10分に1回まで）。最後に通知した時刻は、同じ書類の nt に入れる（追加の書き込みなし）。
+   ・消せる人：書いた本人・出品者・最上位管理者。URL・メールアドレス・電話番号・一部の言葉は送れない。同じ人は10秒に1回まで、1つの商品に10件まで。
+========================================================= */
+export const MART_COMMENT = { max: 30, len: 80, gapMs: 10000, perUser: 10, notifyMs: 600000, highRatio: 2, npcHigh: 10, replyPlayerChance: 0.35 };
+const MART_COMMENT_POOLS = {
+  cheap: ["安っ！これは買いたい", "めっちゃお得やん", "この値段ならすぐ売れそう！", "ええ値段やなぁ", "掘り出し物やん！", "安すぎん？ありがたい"],
+  fair: ["ちょうどええ値段やな", "相場どおりって感じ", "気になる〜", "悪くないと思う！", "ええ感じやね"],
+  slight: ["ちょっと高めかな〜", "もうちょい安いと嬉しい", "値下げ依頼してみたら？", "うーん、悩む値段やなぁ"],
+  high: ["これはちょっと高いんちゃう？", "相場より結構高いで〜", "高すぎない？大丈夫？", "値下げせんと売れへんかも…"],
+  tooHigh: ["高すぎやろ！", "桁まちがってない？", "誰が買うねんこれw", "いや高すぎwww", "さすがに高すぎるって！", "相場の倍以上やん…", "これは強気すぎるやろ", "夢見すぎやで〜", "高すぎて笑った", "えっ、この値段で出すん？", "値段まちがえたんちゃう？", "高すぎやって〜！"]
+};
+function martCommentTier(ratio) { return ratio >= MART_COMMENT.highRatio ? "tooHigh" : ratio >= 1.6 ? "high" : ratio >= 1.2 ? "slight" : ratio >= 0.8 ? "fair" : "cheap"; }
+/* その商品への NPC のコメント（保存しない）。id・値段・出品の時刻から決まる。now までに時刻が来たものだけ */
+export function martNpcCommentsFor(L, id, now) {
+  const ref = martRefOf(L), base = L.au ? L.au.s : L.price, ratio = !L.dutch && ref > 0 && base > 0 ? base / ref : 1;   // 値段が時間で変わる確変枠（dutch）は、相場どおり扱い
+  const tier = martCommentTier(ratio), pool = MART_COMMENT_POOLS[tier], t0 = Number(L.t) || now;
+  let count = tier === "tooHigh" ? MART_COMMENT.npcHigh : tier === "fair" ? 1 : tier === "cheap" ? 1 + (martHash(id, 41) % 2) : 1 + (martHash(id, 41) % 3);
+  if (L.npc) count = Math.min(count, 2);
+  const used = new Set(), out = [], start = martHash(id, 42) % pool.length;
+  for (let i = 0; i < count; i++) {
+    let name = "";
+    for (let k = 0; k < 30 && (!name || used.has(name)); k++) name = KAKU_NPC_NAMES[martHash(id, 43, i, k) % KAKU_NPC_NAMES.length];
+    used.add(name);
+    const t = i === 0 ? t0 + 60000 + Math.floor(martUnit(id, 44) * 4 * 60000) : t0 + 2 * 60000 + Math.floor(martUnit(id, 45, i) * (tier === "tooHigh" ? 28 : 17) * 60000);
+    if (t > now) continue;
+    out.push({ cid: `v${i}`, npc: true, n: name, t, x: pool[(start + i) % pool.length] });
+  }
+  return out;
+}
+/* プレイヤーのコメントの意味（ことばから）。NPC の返信の選び方に使う */
+function martCommentIntent(text) {
+  const x = String(text);
+  if (/こんにちは|こんばんは|はじめまして|初めまして|おはよう/.test(x)) return "greet";
+  if (/ありがと|感謝/.test(x)) return "thanks";
+  if (/安く|値下げ|まけて|下げて|割引|もう少し|もうちょい/.test(x)) return "cheaper";
+  if (/買いたい|欲しい|ほしい|買う|買います|ください/.test(x)) return "want";
+  if (/高い|高すぎ|たかい|ぼった/.test(x)) return "dear";
+  if (/[?？]|ですか|ますか|ある\?|あるの|どう|いつ|なに|何/.test(x)) return "ask";
+  return "other";
+}
+const MART_REPLY_NPC_SELLER = {
+  greet: ["こんにちは〜！ゆっくり見てってな", "いらっしゃいませ〜！"], thanks: ["どういたしまして！", "こちらこそありがとう！"],
+  cheaper: ["値下げしたいなら「値下げ交渉」から金額を送ってな！", "うーん、「値下げ交渉」で聞かせてや〜"], want: ["ありがとう！早めに買ってや〜", "ええやん、「買う」押してみて！"],
+  dear: ["やっぱり高いか〜、交渉してみてや！", "そう言われると弱いなぁ…交渉は受け付けてるで"], ask: ["くわしくは商品の説明を見てな〜", "気になることは遠慮なく聞いてや！"], other: ["なるほどな〜", "コメントありがとう！"]
+};
+const MART_REPLY_NPC_OTHER = {
+  greet: ["こんにちは〜！", "どうも〜！"], thanks: ["いえいえ〜", "どういたしまして！"],
+  cheaper: ["それ、ええなぁ。出品者さんが受けてくれたらええな", "値下げ依頼してみたらええと思う！"], want: ["わかる、ちょっと気になるよな〜", "ええと思う！買ってみ！"],
+  dear: ["ほんまに高いよな〜", "たしかに、ちょっと強気かも"], ask: ["出品者さんが答えてくれると思うで〜", "うちも気になる〜"], other: ["なるほどな〜", "それなー！", "ええやん！"]
+};
+/* プレイヤーのコメント c への NPC の返信（保存しない）。返信しない・まだ時刻が来ていないときは null */
+export function martNpcReplyFor(L, id, c, now) {
+  if (c.npc) return null;
+  const intent = martCommentIntent(c.x);
+  let name, pool;
+  if (L.npc) { name = L.n; pool = MART_REPLY_NPC_SELLER[intent]; }
+  else {
+    if (c.r) return null;   // 人への返信には、NPC は返信しない
+    if (martUnit(id, c.i, 51) >= MART_COMMENT.replyPlayerChance) return null;
+    name = KAKU_NPC_NAMES[martHash(id, c.i, 52) % KAKU_NPC_NAMES.length]; pool = MART_REPLY_NPC_OTHER[intent];
+  }
+  const t = c.t + (L.npc ? 20000 + Math.floor(martUnit(id, c.i, 53) * 160000) : 30000 + Math.floor(martUnit(id, c.i, 54) * 330000));
+  if (t > now) return null;
+  return { cid: `r${c.i}`, npc: true, n: name, t: Math.max(t, c.t + 1), r: c.i, rn: c.n, x: pool[martHash(id, c.i, 55) % pool.length] };
+}
+const MART_COMMENT_NG = ["死ね", "しね", "殺す", "ころす", "消えろ", "きえろ", "うざい", "うぜえ", "ばか", "バカ", "あほ", "アホ", "ブス", "デブ"];
+export function martCommentCheck(raw) {
+  const text = String(raw ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
+  if (!text) return { error: "empty" };
+  if ([...text].length > MART_COMMENT.len) return { error: "too_long" };
+  if (/(https?:|www\.)|[a-z0-9-]+\.(com|jp|net|org|io|me|co|gg|tv|xyz)\b/i.test(text) || /[\w.+-]+@[\w-]+\.[\w.-]+/.test(text) || /\d[\d\- 　]{8,}\d/.test(text)) return { error: "not_allowed" };
+  if (MART_COMMENT_NG.some((w) => text.includes(w))) return { error: "ng_word" };
+  return { text };
+}
+const martCommentPath = (id) => `martComments/${id}`;
+/* 商品の id から、いまの商品（見つからなければ null）。owner：人の出品の持ち主（uid）。NPC の商品は owner なし */
+async function martCommentTarget(deps, id, now) {
+  if (!/^[A-Za-z0-9:_-]{1,60}$/.test(id)) return null;
+  const mcur = await martLoad(deps, 6000);
+  if (/^(n\d|na\d|kn:)/.test(id)) {
+    let L = null;
+    if (id.startsWith("kn:")) { const m = /^kn:(\d{4}-\d{2}-\d{2}):(\d+)$/.exec(id); if (m && martKakuNpcOpen(m[1], now)) L = (await martKakuNpcListings(deps, now)).find((x) => x.id === id) || null; }
+    else if (id.startsWith("na")) { const r = martNpcAuctionById(id, now); L = r && r.live ? r.A : null; }
+    else L = martNpcById(id, now, mcur.m.npcSold);
+    return L ? { L, owner: "" } : null;
+  }
+  const L = mcur.m.L.find((x) => x.i === id);
+  return L && martLive(L, now) ? { L, owner: L.u } : null;
+}
+function martCommentView(L, id, stored, uid, owner, admin, now) {
+  const list = (Array.isArray(stored) ? stored : []).map((c) => ({ ...c }));
+  const all = [...list.map((c) => ({ cid: c.i, n: c.n, t: c.t, x: c.x, ...(c.r ? { r: c.r, rn: c.rn } : {}), mine: c.u === uid, del: c.u === uid || owner === uid || admin })), ...martNpcCommentsFor(L, id, now)];
+  list.forEach((c) => { const r = martNpcReplyFor(L, id, c, now); if (r) all.push(r); });
+  return all.sort((a, b) => a.t - b.t || (a.cid < b.cid ? -1 : 1)).map((c) => ({ cid: c.cid, n: c.n, t: c.t, x: c.x, npc: c.npc === true, ...(c.r ? { r: c.r, rn: c.rn } : {}), mine: c.mine === true, del: c.del === true }));
+}
+async function martComments(deps, uid, body) {
+  const g = await martGate(deps, uid);
+  if (g) return g;
+  const id = String(body?.id || ""), now = deps.now(), t = await martCommentTarget(deps, id, now);
+  if (!t) return { status: 409, error: "gone" };
+  const doc = await lotteryCachedGet(deps, martCommentPath(id), 5000);
+  return { ok: true, serverNowMs: now, comments: martCommentView(t.L, id, doc && doc.c, uid, t.owner, slotIsTopAdmin(deps, uid), now), max: MART_COMMENT.len };
+}
+async function martCommentNotify(deps, uid, title, text) {
+  try {
+    const tokens = await deps.firestore.query("fcmTokens", [["uid", "EQUAL", uid]], { select: ["uid"] });
+    await Promise.all(tokens.map(async (tk) => {
+      const outcome = await deps.sendFcm(tk.id, { kind: "mart", title, body: truncate(text, 80), link: "./", tag: "mart-comment" }).catch(() => ({ ok: false }));
+      if (outcome && outcome.invalidToken) await deps.firestore.delete(`fcmTokens/${tk.id}`).catch(() => {});
+    }));
+  } catch (error) { console.warn("mart comment notify failed", String(error?.message || error).slice(0, 200)); }
+}
+async function martCommentPost(deps, uid, body) {
+  const g = await martGate(deps, uid);
+  if (g) return g;
+  const id = String(body?.id || ""), now = deps.now();
+  const chk = martCommentCheck(body?.text);
+  if (chk.error) return { status: 400, error: chk.error };
+  const t = await martCommentTarget(deps, id, now);
+  if (!t) return { status: 409, error: "gone" };
+  if ((await martLoad(deps, 6000)).m.paused && !slotIsTopAdmin(deps, uid)) return { status: 409, error: "paused" };
+  const me = await loadMyUser(deps.firestore, uid, body?.username);
+  if (me.error) return me.error;
+  const fs = deps.firestore, path = martCommentPath(id), replyTo = typeof body?.replyTo === "string" ? body.replyTo : "";
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const raw = await fs.getRaw(path), d = raw ? decodeFields(raw.fields) : {};
+    const list = Array.isArray(d.c) ? d.c : [];
+    const mine = list.filter((c) => c.u === uid);
+    if (mine.length && now - mine[mine.length - 1].t < MART_COMMENT.gapMs) return { status: 429, error: "too_fast" };
+    if (mine.length >= MART_COMMENT.perUser) return { status: 409, error: "too_many" };
+    const target = replyTo ? list.find((c) => c.i === replyTo) : null;
+    const cid = crypto.randomUUID().replace(/-/g, "").slice(0, 8);
+    const entry = { i: cid, u: uid, n: me.name, t: now, x: chk.text, ...(target ? { r: target.i, rn: target.n } : {}) };   // 返信先がプレイヤーのコメントなら記録する（NPC のコメントへの返信は、文の中の @名前 だけ）
+    const next = [...list, entry].slice(-MART_COMMENT.max);
+    const nt = d.nt && typeof d.nt === "object" ? { ...d.nt } : {};
+    const notify = [];
+    const want = (to, title) => { if (to && to !== uid && now - (Number(nt[to]) || 0) >= MART_COMMENT.notifyMs) { nt[to] = now; notify.push([to, title]); } };
+    want(t.owner, "💬 出品した商品にコメントが来ました");
+    if (target && target.u && target.u !== t.owner) want(target.u, "💬 返信が来ました");
+    const fields = { c: next, nt, exp: new Date(Number(t.L.e) + 86400000), id };
+    try {
+      await fs.commit([{ update: { name: fs.docName(path), fields: encodeFields(fields) }, updateMask: { fieldPaths: Object.keys(fields) }, currentDocument: raw ? { updateTime: raw.updateTime } : { exists: false } }]);
+    } catch (error) { if (isRetryableCommitError(error)) continue; throw error; }
+    lotteryDocCache.delete(path);
+    for (const [to, title] of notify) await martCommentNotify(deps, to, title, `${me.name}：${chk.text}`);
+    return { ok: true, cid, comments: martCommentView(t.L, id, next, uid, t.owner, slotIsTopAdmin(deps, uid), now) };
+  }
+  return { status: 409, error: "busy" };
+}
+async function martCommentDelete(deps, uid, body) {
+  const g = await martGate(deps, uid);
+  if (g) return g;
+  const id = String(body?.id || ""), cid = String(body?.cid || ""), now = deps.now();
+  const t = await martCommentTarget(deps, id, now);
+  if (!t) return { status: 409, error: "gone" };
+  const fs = deps.firestore, path = martCommentPath(id), admin = slotIsTopAdmin(deps, uid);
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const raw = await fs.getRaw(path), d = raw ? decodeFields(raw.fields) : null;
+    const list = d && Array.isArray(d.c) ? d.c : [], c = list.find((x) => x.i === cid);
+    if (!c) return { status: 409, error: "gone" };
+    if (c.u !== uid && t.owner !== uid && !admin) return { status: 403, error: "not_allowed" };
+    const next = list.filter((x) => x.i !== cid);
+    try { await fs.commit([{ update: { name: fs.docName(path), fields: encodeFields({ c: next }) }, updateMask: { fieldPaths: ["c"] }, currentDocument: { updateTime: raw.updateTime } }]); }
+    catch (error) { if (isRetryableCommitError(error)) continue; throw error; }
+    lotteryDocCache.delete(path);
+    return { ok: true, comments: martCommentView(t.L, id, next, uid, t.owner, admin, now) };
+  }
+  return { status: 409, error: "busy" };
+}
+
 async function martNegotiate(deps, uid, body) {
   const g = await martGate(deps, uid);
   if (g) return g;
@@ -6280,10 +7758,10 @@ async function martAdmin(deps, uid, body) {
 /* ----- リーグ戦（最強決定戦） -----
    ・毎週：月曜〜金曜（金曜 15:10 の結果発表まで）。毎日 10:30・12:40・15:00 に5試合ずつ（1日15試合）、自動で行う。第1回は 2026-10-26（月）から。
    ・エントリー：一度エントリーすると、毎週自動で参加扱い。やめるまで続く。1人1件（yuslotKeshi/{uid} の league）。参加者の人数は yuslotKeshi/_league の count。
-   ・上位3名への賞金：1位3000・2位2000・3位600コイン（金曜 15:10・お知らせは流さない）。
+   ・上位5名への賞金：1位6000・2位4000・3位2500・4位1500・5位800コイン（金曜 15:10・お知らせは流さない）。
    ・Firestore：週の書類 yuslotKeshiLeague/{月曜の日付} に、全員の戦績をまとめて持つ（1セットにつき書き込み1回）。エントリー中の人は yuslotKeshi の league で探す。 */
 const KESHI_LEAGUE_FIRST_MS = Date.UTC(2026, 9, 26, 0, 0) - 9 * 3600000;   // 第1回の週の始まり：2026-10-26（月）0:00 JST
-const KESHI_LEAGUE_PRIZES = [3000, 2000, 600];
+const KESHI_LEAGUE_PRIZES = [6000, 4000, 2500, 1500, 800];
 const KESHI_LEAGUE_SETS = [[10, 30], [12, 40], [15, 0]];
 const KESHI_LEAGUE_ROUNDS = 5;                                    // 1セット＝5試合
 const KESHI_DAY = 86400000, KESHI_LEAGUE_FRI_END = 4 * KESHI_DAY + 15 * 3600000 + 10 * 60000;
@@ -6300,8 +7778,8 @@ export function keshiLeagueWeek(now) {
   return keshiLeagueWeekFrom(mon);
 }
 /* ----- 試合の計算（強さから確率で決める。強い消しゴムが有利だが、毎回勝つとは限らない） ----- */
-/* 1本：A が勝つ確率は、総合力の差が大きいほど高い（差12で約73%・差30で約92%） */
-export const keshiBoutWinProb = (ra, rb) => 1 / (1 + Math.exp(-(ra - rb) / 12));
+/* 1本：A が勝つ確率は、総合力の差が大きいほど高い（差12で約66%・差30で約84%。接戦になりやすいように、ゆるやかにした） */
+export const keshiBoutWinProb = (ra, rb) => 1 / (1 + Math.exp(-(ra - rb) / 18));
 /* 1試合＝3本勝負（2本先取）。{ a: Aの取った本数, b: Bの取った本数 } */
 export function keshiMatchSim(rnd, ra, rb) {
   let a = 0, b = 0;
@@ -6335,36 +7813,68 @@ function keshiPairRound(list, met, key) {
   }
   return out;
 }
+/* 1セットの対戦表（5試合ぶん）を、セットの始めにまとめて決める（前のセットが終わった時点の勝ち数で並べる）。第2戦以降の相手も、試合の結果には左右されない。
+   ・勝ち数が近い人どうし（同じ勝ち数はランダム）。同じセットの中では、できるだけ同じ相手を避ける。人数が奇数のときは、1試合ごとに1人が休み。
+   ・同じ週・同じセットなら、何回計算しても同じ表になる（決まった乱数。試合の結果の乱数とは別）。
+   ・戻り値：rounds[試合の番号] = { pairs: [[uidA, uidB], …], bye: 休みの uid か null }。pl は [{ uid, n, r }] */
+export function keshiLeagueSchedule(p, pl, wkId, k) {
+  const rnd = kakuSeeded(`keshiLeagueSched:${wkId}:${k}`), wins = (x) => (p[x.uid] ? p[x.uid].w : 0);
+  const order = pl.map((x) => ({ x, t: rnd() })).sort((u, v) => u.t - v.t).map((u) => u.x).sort((u, v) => wins(v) - wins(u));   // ランダムに並べてから、勝ち数順（同じ勝ち数はランダムのまま）
+  const met = new Set(), byes = new Map(), key = (a, b) => (a < b ? `${a}|${b}` : `${b}|${a}`), rounds = [];
+  for (let round = 0; round < KESHI_LEAGUE_ROUNDS; round++) {
+    let list = order, bye = null;
+    if (list.length % 2 === 1) {
+      const fewest = Math.min(...list.map((x) => byes.get(x.uid) || 0)), cand = list.filter((x) => (byes.get(x.uid) || 0) === fewest);
+      const b = cand[Math.floor(rnd() * cand.length)];
+      byes.set(b.uid, (byes.get(b.uid) || 0) + 1); bye = b.uid;
+      list = list.filter((x) => x !== b);
+    }
+    const pairs = keshiPairRound(list, met, key).map(([i, j]) => { met.add(key(list[i].uid, list[j].uid)); return [list[i].uid, list[j].uid]; });
+    rounds.push({ pairs, bye });
+  }
+  return rounds;
+}
+/* 対戦表の保存の形：{ k: セットの番号, s: { uid: { n 名前, r 総合力, o: [第1戦の相手の uid, …（休みは ""）] } } }（前のセットが終わったときに、次のセットの分を書く） */
+export function keshiLeagueScheduleToNx(rounds, pl, k) {
+  const s = {};
+  pl.forEach((x) => { s[x.uid] = { n: x.n, r: x.r, o: Array(rounds.length).fill("") }; });
+  rounds.forEach((rd, i) => rd.pairs.forEach(([a, b]) => { if (s[a]) s[a].o[i] = b; if (s[b]) s[b].o[i] = a; }));
+  return { k, s };
+}
+const keshiLeagueScheduleFromNx = (nx) => {
+  const rounds = [];
+  for (let i = 0; i < KESHI_LEAGUE_ROUNDS; i++) {
+    const pairs = [], seen = new Set(); let bye = null;
+    Object.entries(nx.s).forEach(([uid, v]) => { const o = v.o[i]; if (!o) { if (nx.s[uid]) bye = bye || uid; return; } if (seen.has(uid) || !nx.s[o]) return; seen.add(uid); seen.add(o); pairs.push([uid, o]); });
+    rounds.push({ pairs, bye });
+  }
+  return rounds;
+};
 /* 1セット（5試合）を行う。p（uid → 戦績）を直接書き換える。
-   相手：その週の最初の1回戦はランダム、そのあとは勝ち数が近い人（同じセットの中では、できるだけ同じ相手を避ける）。人数が奇数のときは、1回戦ごとに1人が休み。
-   同じ週・同じセットなら、何回やっても同じ結果になる（決まった乱数）。 */
-export function keshiLeagueSimulateSet(p, entrants, wkId, k) {
+   相手は対戦表（keshiLeagueSchedule。渡されなければ、ここで作る）のとおり。試合の結果は、同じ週・同じセットなら、何回やっても同じ（決まった乱数）。 */
+export function keshiLeagueSimulateSet(p, entrants, wkId, k, rounds = null) {
   const rnd = kakuSeeded(`keshiLeague:${wkId}:${k}`), day = Math.floor(k / 3);
   const pl = entrants.map((e) => ({ uid: e.uid, n: e.n, r: e.r }));
   pl.forEach((x) => {
     if (!p[x.uid]) p[x.uid] = { n: x.n, w: 0, l: 0, r: x.r, d: Array(10).fill(0), k: Array(5).fill(0), m: [] };
     p[x.uid].n = x.n; p[x.uid].r = x.r; p[x.uid].m = [];
   });
-  const met = new Set(), byes = new Map(), key = (a, b) => (a < b ? `${a}|${b}` : `${b}|${a}`);
+  const by = new Map(pl.map((x) => [x.uid, x]));
+  const plan = rounds || keshiLeagueSchedule(p, pl, wkId, k);
   const record = (A, B, a, b) => {
     const win = a > b, me = p[A.uid];
     if (win) { me.w++; me.d[day * 2]++; } else { me.l++; me.d[day * 2 + 1]++; }
     me.m.push(`${win ? 1 : 0}|${a}-${b}|${B.n}`);
   };
-  for (let round = 0; round < KESHI_LEAGUE_ROUNDS; round++) {
-    const order = pl.map((x) => ({ x, t: rnd() })).sort((u, v) => u.t - v.t).map((u) => u.x).sort((u, v) => p[v.uid].w - p[u.uid].w);   // ランダムに並べてから、勝ち数順（同じ勝ち数はランダムのまま）
-    let list = order;
-    if (list.length % 2 === 1) {
-      const fewest = Math.min(...list.map((x) => byes.get(x.uid) || 0)), cand = list.filter((x) => (byes.get(x.uid) || 0) === fewest);
-      const bye = cand[Math.floor(rnd() * cand.length)];
-      byes.set(bye.uid, (byes.get(bye.uid) || 0) + 1); p[bye.uid].m.push("-");
-      list = list.filter((x) => x !== bye);
-    }
-    keshiPairRound(list, met, key).forEach(([i, j]) => {
-      const A = list[i], B = list[j], r = keshiMatchSim(rnd, A.r, B.r);
-      met.add(key(A.uid, B.uid)); record(A, B, r.a, r.b); record(B, A, r.b, r.a);
+  plan.forEach((rd) => {
+    pl.forEach((x) => { if (!rd.pairs.some(([a, b]) => a === x.uid || b === x.uid)) p[x.uid].m.push("-"); });   // 休み
+    rd.pairs.forEach(([ua, ub]) => {
+      const A = by.get(ua), B = by.get(ub);
+      if (!A || !B) return;
+      const r = keshiMatchSim(rnd, A.r, B.r);
+      record(A, B, r.a, r.b); record(B, A, r.b, r.a);
     });
-  }
+  });
   if (k % 3 === 2) keshiLgRows(p).forEach((row, i) => { p[row.uid].k[day] = i + 1; });   // その日の最後のセットのあとの順位を残す
   return p;
 }
@@ -6406,12 +7916,37 @@ export async function keshiLeagueAdvance(deps, now) {
       if (!data && !entrants.length) break;                                   // 誰もエントリーしていないあいだは、何も作らない
       const done = data ? Number(data.setsDone) || 0 : 0;
       const p = data && data.p ? data.p : {};
-      keshiLeagueSimulateSet(p, entrants.filter((e) => e.at <= week.allSetsMs[done]), wkId, done);   // そのセットの時刻までにエントリーした人だけが参加（途中から入った人は、次のセットから）
-      const fields = { weekStart: week.startMs, setsDone: done + 1, p };
+      /* 対戦表は、前のセットが終わったときに決めて書いてある（nx）。その表にいる人が参加する（強さは、いまの消しゴムで）。無ければ（週の最初のセットなど）、いまの参加者で作る */
+      let rounds = null, pl;
+      if (data && data.nx && Number(data.nx.k) === done && data.nx.s) {
+        const byUid = new Map(entrants.map((e) => [e.uid, e]));
+        pl = Object.entries(data.nx.s).map(([uid, v]) => { const e = byUid.get(uid); return { uid, n: e ? e.n : v.n, r: e ? e.r : v.r }; });
+        rounds = keshiLeagueScheduleFromNx(data.nx);
+      } else pl = entrants.filter((e) => e.at <= week.allSetsMs[done]);   // そのセットの時刻までにエントリーした人だけが参加（途中から入った人は、次のセットから）
+      keshiLeagueSimulateSet(p, pl, wkId, done, rounds);
+      /* 次のセットの対戦表を、いま決める（5試合ぶんの相手を、画面に先に見せるため）。エントリーしている人のうち、次のセットの時刻までに入った人 */
+      let nx = null;
+      if (done + 1 < week.allSetsMs.length) {
+        const nextPl = entrants.filter((e) => e.at <= week.allSetsMs[done + 1]).map((e) => ({ uid: e.uid, n: e.n, r: e.r }));
+        if (nextPl.length >= 2) nx = keshiLeagueScheduleToNx(keshiLeagueSchedule(p, nextPl, wkId, done + 1), nextPl, done + 1);
+      }
+      const fields = { weekStart: week.startMs, setsDone: done + 1, p, nx };
       try {
         await fs.commit([{ update: { name: fs.docName(KESHI_LEAGUE_DOC(wkId)), fields: encodeFields(fields) }, updateMask: { fieldPaths: Object.keys(fields) }, currentDocument: raw ? { updateTime: raw.updateTime } : { exists: false } }]);
       } catch (error) { if (isRetryableCommitError(error)) { raw = await fs.getRaw(KESHI_LEAGUE_DOC(wkId)); data = raw ? decodeFields(raw.fields) : null; continue; } throw error; }
       raw = await fs.getRaw(KESHI_LEAGUE_DOC(wkId)); data = decodeFields(raw.fields);
+    }
+    /* 次のセットの対戦表がまだ無い（この機能の前に終わったセットのあと・エントリーが足りなかったとき）：いま作って書く。書けたら、何回呼ばれても読み直さない */
+    if (data && Number(data.setsDone) < week.allSetsMs.length && week.allSetsMs[Number(data.setsDone)] > now && !(data.nx && Number(data.nx.k) === Number(data.setsDone))) {
+      if (!entrants) entrants = await keshiLeagueEntrants(deps);
+      const k = Number(data.setsDone), nextPl = entrants.filter((e) => e.at <= week.allSetsMs[k]).map((e) => ({ uid: e.uid, n: e.n, r: e.r }));
+      if (nextPl.length >= 2) {
+        const nx = keshiLeagueScheduleToNx(keshiLeagueSchedule(data.p || {}, nextPl, wkId, k), nextPl, k);
+        try {
+          await fs.commit([{ update: { name: fs.docName(KESHI_LEAGUE_DOC(wkId)), fields: encodeFields({ nx }) }, updateMask: { fieldPaths: ["nx"] }, currentDocument: { updateTime: raw.updateTime } }]);
+          raw = await fs.getRaw(KESHI_LEAGUE_DOC(wkId)); data = decodeFields(raw.fields);
+        } catch (error) { if (!isRetryableCommitError(error)) throw error; raw = await fs.getRaw(KESHI_LEAGUE_DOC(wkId)); data = raw ? decodeFields(raw.fields) : data; }
+      }
     }
     if (data && data.settled !== true && now >= week.endMs && Number(data.setsDone) >= week.allSetsMs.length) {
       try { data = await keshiLeagueSettle(deps, wkId, raw, data, week); }
@@ -6446,6 +7981,25 @@ function keshiLeagueMe(data, uid) {
   const recent = (v.m || []).map((x) => { if (x === "-") return { rest: true }; const [win, score, opp] = String(x).split("|"); return { win: win === "1", score, opp }; });
   return { rank, w: v.w, l: v.l, days, recent };
 }
+/* 自分の「次の試合」：次のセットの対戦表（5試合の相手）。相手の名前・順位・戦績・消しゴム（パーツ・色・強さ）を付ける。相手の消しゴムの書類は、まとめて1回で読む（最大5件） */
+async function keshiLeagueNext(deps, data, cur, uid, week) {
+  const done = data ? Number(data.setsDone) || 0 : 0;
+  if (!data || done >= week.allSetsMs.length) return null;
+  const nextMs = week.allSetsMs[done], nx = data.nx && Number(data.nx.k) === done && data.nx.s ? data.nx : null;
+  const out = { k: done, startMs: nextMs, fixed: !!nx, entered: !!(nx && nx.s[uid]), rounds: [] };
+  if (!nx || !nx.s[uid]) return out;
+  const opps = [...new Set(nx.s[uid].o.filter(Boolean))];
+  const raws = opps.length ? await deps.firestore.batchGet(opps.map((u) => `yuslotKeshi/${u}`)) : [];
+  const gear = new Map(opps.map((u, i) => { const c = keshiParse(raws[i] || {}); return [u, { eq: c.eq, color: c.color, en: c.name || "", tt: c.title || "", stats: keshiStats(c.eq), parts: KESHI_SLOTS.map((slot) => { const pt = keshiPartOf(slot, c.eq[slot]); return pt ? pt.name + (/~u$/.test(String(c.eq[slot])) ? "（中古）" : "") : "—"; }) }]; }));
+  const rows = keshiLgRows(data.p || {}).filter((r) => r.w + r.l > 0), rankOf = new Map(rows.map((r, i) => [r.uid, i + 1]));
+  out.mine = { eq: cur.eq, color: cur.color, en: cur.name || "", tt: cur.title || "", stats: keshiStats(cur.eq) };
+  out.rounds = nx.s[uid].o.map((o) => {
+    if (!o) return { rest: true };
+    const v = (data.p && data.p[o]) || null, g = gear.get(o);
+    return { name: nx.s[o] ? nx.s[o].n : (v ? v.n : "?"), rank: rankOf.get(o) || 0, w: v ? v.w : 0, l: v ? v.l : 0, eq: g.eq, color: g.color, en: g.en, tt: g.tt, stats: g.stats, parts: g.parts };
+  });
+  return out;
+}
 async function keshiLeagueView(deps, cur, uid, now) {
   const adv = await keshiLeagueAdvance(deps, now);
   const raw = await deps.firestore.getRaw("yuslotKeshi/_league");
@@ -6458,7 +8012,8 @@ async function keshiLeagueView(deps, cur, uid, now) {
     prizes: KESHI_LEAGUE_PRIZES, sets: KESHI_LEAGUE_SETS, serverNowMs: now,
     setsDone: data ? Number(data.setsDone) || 0 : 0, lastSetMs: data && Number(data.setsDone) > 0 ? week.allSetsMs[Number(data.setsDone) - 1] : 0,
     me: keshiLeagueMe(data, uid), total: rows.length,
-    top: rows.slice(0, 20).map((r, i) => ({ rank: i + 1, name: r.n, w: r.w, l: r.l, mine: r.uid === uid })),
+    top: rows.slice(0, 500).map((r, i) => ({ rank: i + 1, name: r.n, w: r.w, l: r.l, mine: r.uid === uid })),   // 全員ぶん（画面は、はじめの20人だけ出して、「もっと見る」で全員）
+    next: cur.league ? await keshiLeagueNext(deps, data, cur, uid, week) : null,
     last
   };
 }
@@ -6515,11 +8070,13 @@ const keshiStartPos = () => [[-KESHI_DESK.startX, KESHI_DESK.startZ], [KESHI_DES
 export function keshiPhys(st) {
   const clamp = (x, lo, hi) => (x < lo ? lo : x > hi ? hi : x);
   /* 2人対戦では、パーツの差がはっきり出るようにしてある（リーグ戦の勝ち負けは、総合力から別の計算なので、これとは関係しない）：
-     重さは「重さの数字の2乗」（重いと、当たり負けせず、相手を大きくふっとばす）、反発は数字が上がるほど大きく変わる */
+     重いと、当たり負けせず、相手をふっとばす。反発は数字が上がるほど変わる（効き方は下の式） */
   /* お金をかけたら必ず強くなるように、2人対戦では、重さ・すべり・反発の「下がる分」は使わない（初期装備より弱くはならない）。
      すべりは、弾いたときの速さが上がる（k）。摩擦（a）は、みんな同じ */
   const w = Math.max(st.m, 50) / 50, sl = clamp((Math.max(st.s, 50) - 50) / 60, 0, 1), bo = Math.max(st.b, 50);
-  return { m: r4(w * w), a: 9, e: r4(clamp(0.45 + (bo - 50) / 60, 0.3, 0.85)), r: r4(0.7 * (1 + (st.z - 50) / 300)), k: r4(1 + 0.2 * sl) };
+  /* 一発で決まりにくく、接戦になるように：重さの効きは「重さの数字の1.25乗」（平方根を2回で作る。どの端末でも同じ答えになる）、反発の幅はせまく、すべりの速さの上乗せは小さくした。
+     初期装備どうし・近い強さどうしでは一発で落ちず、よっぽど強さがちがう（最強装備 対 初期装備など）ときだけ、一発で落ちることがある */
+  return { m: r4(w * Math.sqrt(Math.sqrt(w))), a: 9, e: r4(clamp(0.45 + (bo - 50) / 100, 0.4, 0.7)), r: r4(0.7 * (1 + (st.z - 50) / 300)), k: r4(1 + 0.1 * sl) };
 }
 export const keshiLaunchSpeed = (P, power) => KESHI_VMAX * power * (P.k || 1);
 /* 机の上の動き。pos：[[x,z],[x,z]]、who：弾いた人（0/1）、(vx,vz)：弾いた速さ。
@@ -6559,6 +8116,329 @@ export function keshiSim(P, pos, who, vx, vz) {
   return { to: [[r3(x[0]), r3(z[0])], [r3(x[1]), r3(z[1])]], first, out, steps };
 }
 const keshiMargin = (p) => Math.min(KESHI_DESK.hw - Math.abs(p[0]), KESHI_DESK.hd - Math.abs(p[1]));
+/* ===== billiards-core: begin（yubilliards-core.js の写し。node notify-worker/sync-billiards.mjs で作る。手で直さない） ===== */
+const BILLIARDS = (() => {
+/* 🎱 ゆうワールド「ビリヤード」の、球の動きと8ボールのルール（決まった計算だけ。画面にも通信にも触れない。テストしやすいように別ファイル）
+   ・コインは使わない。結果もコインに関わらない
+   ・同じ入力（球の位置・打つ向き・強さ・押し引き）からは、いつでも同じ動きになる（乱数を使わない・決まった時間の刻みで進める）
+   ・ルーム対戦を足すときは、この計算を、2人の画面とサーバーで同じように使う（消しバトと同じ考え方）
+   ・台の大きさは 1000 × 500（本物の9フィート台と同じ 2:1。球の半径 12 は、台の幅の約21個ぶん）。ポケットは6つ */
+
+const TABLE = { w: 1000, h: 500, r: 12, pocketR: 26 };
+const POCKETS = [[0, 0], [TABLE.w / 2, -4], [TABLE.w, 0], [0, TABLE.h], [TABLE.w / 2, TABLE.h + 4], [TABLE.w, TABLE.h]];
+const POCKET_R = [26, 24, 26, 26, 24, 26];   // 四隅は少し大きく、真ん中は小さめ
+const PHYS = {
+  roll: 0.9985,          // 1刻みごとに、速さがこの割合に減る（ころがり）
+  decel: 0.02,           // 1刻みごとに、速さがこれだけ減る（ラシャとの摩擦。ゆっくりになるほど効く）
+  stop: 0.06,            // これより遅い球は、止まる
+  wall: 0.74,            // クッションに当たったときの、はね返りの強さ
+  ball: 0.96,            // 球どうしのはね返りの強さ
+  maxSpeed: 10,          // 1刻み（1/60秒）で進む距離の最大（球の直径 24 より小さいので、すり抜けない）
+  spinGain: 0.5,         // 押し・引きの効きの強さ
+  sideGain: 0.3,         // 左右のひねりが、クッションで曲がる強さ
+  sideDecay: 0.998,      // ひねりが、ゆっくり弱まる割合（1刻みごと）
+  fastPocket: 7.5        // これより速い球は、ポケットの口の真ん中近くでないと入らない
+};
+const HEAD_SPOT = { x: 250, y: TABLE.h / 2 };   // 白い球（手球）を置く場所
+const FOOT_SPOT = { x: 740, y: TABLE.h / 2 };   // 15個の球を三角に並べる先頭の場所
+
+/* 球の番号：0＝白い球（手球）、1〜7＝ソリッド（色1色）、8＝黒、9〜15＝ストライプ（しま） */
+const BALL_COLORS = ["#fafafa", "#f5c400", "#2f6bff", "#e5484d", "#8b3fd9", "#ff7a00", "#1f9d63", "#8a2b2b", "#15181f", "#f5c400", "#2f6bff", "#e5484d", "#8b3fd9", "#ff7a00", "#1f9d63", "#8a2b2b"];
+const groupOf = (id) => (id === 8 ? "eight" : id < 8 ? "solid" : "stripe");
+
+/* 三角の並べ方（先頭から列ごと）：8番は真ん中、後ろの2つの角はソリッドとストライプ */
+const RACK = [1, 10, 2, 3, 8, 11, 12, 4, 13, 5, 9, 6, 14, 15, 7];
+const RACK_D = TABLE.r * 2 + 0.6;
+function rackPos(col, row) { return { x: FOOT_SPOT.x + col * RACK_D * 0.866, y: FOOT_SPOT.y + (row - col / 2) * RACK_D }; }
+
+/* ナインボールの並べ方：ダイヤの形（1-2-3-2-1列）。先頭が1番、真ん中が9番 */
+const RACK9 = [[1], [2, 3], [4, 9, 5], [6, 7], [8]];
+function rackPos9(col, n, row) { return { x: FOOT_SPOT.x + col * RACK_D * 0.866, y: FOOT_SPOT.y + (row - (n - 1) / 2) * RACK_D }; }
+
+/* 新しいゲーム。mode："eight"（8ボール）／"nine"（9ボール）／"practice"（1人で、全部落とす練習） */
+function newGame(mode = "practice") {
+  const balls = [{ id: 0, x: HEAD_SPOT.x, y: HEAD_SPOT.y, vx: 0, vy: 0, w: 0, on: true }];
+  if (mode === "nine") RACK9.forEach((ids, col) => ids.forEach((id, row) => { const p = rackPos9(col, ids.length, row); balls.push({ id, x: p.x, y: p.y, vx: 0, vy: 0, w: 0, on: true }); }));
+  else { let i = 0; for (let col = 0; col < 5; col++) for (let row = 0; row <= col; row++) { const p = rackPos(col, row); balls.push({ id: RACK[i++], x: p.x, y: p.y, vx: 0, vy: 0, w: 0, on: true }); } }
+  balls.sort((a, b) => a.id - b.id);
+  return { mode, balls, shots: 0, fouls: 0, pocketed: [], events: [], shot: null, cueSpin: 0, spinUsed: false,
+    turn: 0, groups: [null, null], inHand: false, breakShot: true, over: false, winner: null };
+}
+
+const cueBall = (game) => game.balls[0];
+const isRest = (game) => game.balls.every((b) => !b.on || (b.vx === 0 && b.vy === 0));
+const remaining = (game) => game.balls.filter((b) => b.id > 0 && b.on).length;
+const isCleared = (game) => remaining(game) === 0;
+const lowestBall = (game) => game.balls.filter((b) => b.on && b.id > 0).sort((a, b) => a.id - b.id)[0] || null;
+const groupLeft = (game, group) => game.balls.filter((b) => b.on && b.id > 0 && groupOf(b.id) === group).length;
+
+/* ルーム対戦で、Firestore に保存する形（Firestore は配列の中に配列を入れられないので、平らな数字の列。落ちた球は -1）。b＝球0〜の x,y を順に／g＝グループ／t＝番／h＝手球を置く権利／k＝最初のショット */
+const r3 = (n) => Math.round(n * 1000) / 1000;
+function snapshot(game) {
+  const b = [];
+  for (const ball of game.balls) { if (ball.on) b.push(r3(ball.x), r3(ball.y)); else b.push(-1, -1); }
+  return { b, g: [game.groups[0] || "", game.groups[1] || ""], t: game.turn, h: game.inHand ? 1 : 0, k: game.breakShot ? 1 : 0 };
+}
+function restore(mode, st) {
+  const game = newGame(mode);
+  game.balls.forEach((ball, i) => {
+    const x = Number(st.b[i * 2]), y = Number(st.b[i * 2 + 1]);
+    ball.vx = 0; ball.vy = 0; ball.w = 0;
+    if (x < 0 || y < 0) { ball.on = false; game.pocketed.push(ball.id); } else { ball.on = true; ball.x = x; ball.y = y; }
+  });
+  game.groups = [st.g?.[0] || null, st.g?.[1] || null];
+  game.turn = st.t === 1 ? 1 : 0; game.inHand = st.h === 1; game.breakShot = st.k === 1;
+  return game;
+}
+
+/* 打つ：向き（ラジアン）・強さ（0〜1）・押し引き（−1〜1。＋＝押し（当たったあとも進む）、−＝引き（当たったあと戻る））。止まっているときだけ */
+function shoot(game, angle, power, spin = 0, side = 0) {
+  if (game.over || game.inHand || !isRest(game) || !cueBall(game).on) return false;
+  const p = Math.max(0.03, Math.min(1, Number(power) || 0));
+  const cue = cueBall(game);
+  cue.vx = Math.cos(angle) * PHYS.maxSpeed * p;
+  cue.vy = Math.sin(angle) * PHYS.maxSpeed * p;
+  game.cueSpin = Math.max(-1, Math.min(1, Number(spin) || 0));
+  cue.w = -Math.max(-1, Math.min(1, Number(side) || 0));   // 右ひねり＝反時計まわり（画面で見て）
+  game.spinUsed = false;
+  game.shots += 1;
+  const g = game.groups[game.turn];
+  game.shot = { first: null, pocketed: [], rail: false, who: game.turn, groupBefore: g, onEightBefore: !!g && groupLeft(game, g) === 0, lowestBefore: lowestBall(game)?.id ?? null };
+  return true;
+}
+
+function note(game, e) { if (game.events.length < 200) game.events.push(e); }
+
+/* 1刻み進める。戻り値：この刻みでポケットに落ちた球の番号の一覧 */
+function step(game) {
+  const { w, h, r } = TABLE;
+  const dropped = [];
+  const shot = game.shot;
+  for (const b of game.balls) {
+    if (!b.on) continue;
+    b.x += b.vx; b.y += b.vy;
+    const sp = Math.hypot(b.vx, b.vy);
+    if (sp > 0) {
+      const ns = sp * PHYS.roll - PHYS.decel;
+      if (ns < PHYS.stop) { b.vx = 0; b.vy = 0; } else { const k = ns / sp; b.vx *= k; b.vy *= k; }
+    }
+    // ポケット
+    for (let i = 0; i < POCKETS.length; i++) {
+      const dx = b.x - POCKETS[i][0], dy = b.y - POCKETS[i][1];
+      const pr = POCKET_R[i] * (sp > PHYS.fastPocket ? 0.82 : 1);   // 速すぎる球は、縁にはじかれて入りにくい
+      if (dx * dx + dy * dy < pr * pr) { b.on = false; b.vx = 0; b.vy = 0; dropped.push(b.id); break; }
+    }
+    if (!b.on) continue;
+    // クッション
+    let hit = 0;
+    if (b.x < r) { hit = Math.abs(b.vx); b.x = r; b.vx = Math.abs(b.vx) * PHYS.wall; }
+    else if (b.x > w - r) { hit = Math.abs(b.vx); b.x = w - r; b.vx = -Math.abs(b.vx) * PHYS.wall; }
+    if (b.y < r) { hit = Math.max(hit, Math.abs(b.vy)); b.y = r; b.vy = Math.abs(b.vy) * PHYS.wall; }
+    else if (b.y > h - r) { hit = Math.max(hit, Math.abs(b.vy)); b.y = h - r; b.vy = -Math.abs(b.vy) * PHYS.wall; }
+    if (b.w) {
+      if (hit > 0.05) { const nx = b.x <= r + 0.01 ? -1 : b.x >= w - r - 0.01 ? 1 : 0, ny = b.y <= r + 0.01 ? -1 : b.y >= h - r - 0.01 ? 1 : 0; b.vx += b.w * hit * PHYS.sideGain * ny; b.vy -= b.w * hit * PHYS.sideGain * nx; b.w *= 0.55; }
+      else b.w *= PHYS.sideDecay;
+    }
+    if (hit > 0.05) { note(game, { k: "rail", v: hit }); if (shot && shot.first !== null) shot.rail = true; }
+  }
+  // 球どうし
+  const bs = game.balls;
+  for (let i = 0; i < bs.length; i++) {
+    const a = bs[i];
+    if (!a.on) continue;
+    for (let j = i + 1; j < bs.length; j++) {
+      const c = bs[j];
+      if (!c.on) continue;
+      let dx = c.x - a.x, dy = c.y - a.y;
+      const dist2 = dx * dx + dy * dy;
+      const min = r * 2;
+      if (dist2 >= min * min) continue;
+      // めりこんだ分だけ時間をもどして、ちょうど触れた瞬間の向きで、はね返りを計算する（刻みが粗くても、狙いどおりに飛ぶ）
+      const rvx = c.vx - a.vx, rvy = c.vy - a.vy, v2 = rvx * rvx + rvy * rvy, dv = dx * rvx + dy * rvy;
+      let tau = 0;
+      if (v2 > 1e-9 && dv < 0) { const disc = dv * dv - v2 * (dist2 - min * min); if (disc >= 0) tau = Math.max(0, Math.min(1, (dv + Math.sqrt(disc)) / v2)); }
+      if (tau > 0) { a.x -= a.vx * tau; a.y -= a.vy * tau; c.x -= c.vx * tau; c.y -= c.vy * tau; dx = c.x - a.x; dy = c.y - a.y; }
+      const dist = Math.sqrt(dx * dx + dy * dy) || 0.0001;
+      const nx = dx / dist, ny = dy / dist;
+      const rel = (a.vx - c.vx) * nx + (a.vy - c.vy) * ny;   // 近づく速さ（正＝近づいている）
+      if (rel <= 0) { if (tau > 0) { a.x += a.vx * tau; a.y += a.vy * tau; c.x += c.vx * tau; c.y += c.vy * tau; } if (dist < min) { const push = (min - dist) / 2; a.x -= nx * push; a.y -= ny * push; c.x += nx * push; c.y += ny * push; } continue; }
+      const preVx = a.vx, preVy = a.vy;
+      const imp = (1 + PHYS.ball) / 2 * rel;
+      a.vx -= imp * nx; a.vy -= imp * ny; c.vx += imp * nx; c.vy += imp * ny;
+      if (tau > 0) { a.x += a.vx * tau; a.y += a.vy * tau; c.x += c.vx * tau; c.y += c.vy * tau; }
+      note(game, { k: "ball", v: rel });
+      if (a.id === 0 && shot && shot.first === null) shot.first = c.id;
+      if (a.id === 0 && !game.spinUsed) {   // 手球が最初に当たったとき、押し引きが効く
+        game.spinUsed = true;
+        const pre = Math.hypot(preVx, preVy);
+        if (game.cueSpin && pre > 0) { const k = game.cueSpin * PHYS.spinGain; a.vx += preVx / pre * pre * k; a.vy += preVy / pre * pre * k; }
+      }
+    }
+  }
+  for (const id of dropped) { game.pocketed.push(id); if (shot) shot.pocketed.push(id); note(game, { k: "pocket", id }); }
+  return dropped;
+}
+
+/* 止まるまで（または上限まで）進める。テスト・ルーム対戦のサーバー側の確認用。戻り値：刻みの数 */
+function runToRest(game, maxTicks = 6000) {
+  let n = 0;
+  while (!isRest(game) && n < maxTicks) { step(game); n++; }
+  return n;
+}
+
+/* 球を置ける場所か（台の中で、ほかの球と重ならない） */
+function canPlace(game, x, y, ignoreId = 0) {
+  const r = TABLE.r;
+  if (x < r || x > TABLE.w - r || y < r || y > TABLE.h - r) return false;
+  return game.balls.every((b) => !b.on || b.id === ignoreId || Math.hypot(b.x - x, b.y - y) >= r * 2 + 1);
+}
+function placeCue(game, x, y) {
+  if (!canPlace(game, x, y)) return false;
+  const c = cueBall(game); c.x = x; c.y = y; c.vx = 0; c.vy = 0; c.on = true;
+  return true;
+}
+function freeSpotNear(game, sx, sy, ignoreId) {
+  if (canPlace(game, sx, sy, ignoreId)) return { x: sx, y: sy };
+  for (let k = 1; k < 60; k++) {
+    const x = sx + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * (TABLE.r * 2 + 2);
+    if (canPlace(game, x, sy, ignoreId)) return { x, y: sy };
+  }
+  return { x: sx, y: sy };
+}
+
+/* 【1人で練習】止まったあとの決まり：手球がポケットに落ちていたら、反則（+1）で、手球を戻す */
+function settle(game) {
+  const cue = cueBall(game);
+  if (cue.on) return { scratch: false };
+  game.fouls += 1;
+  let x = HEAD_SPOT.x, y = HEAD_SPOT.y;
+  for (let k = 0; k < 40 && !canPlace(game, x, y); k++) { y = HEAD_SPOT.y + (k % 2 ? 1 : -1) * Math.ceil((k + 1) / 2) * (TABLE.r * 2 + 2); if (y < TABLE.r || y > TABLE.h - TABLE.r) { y = HEAD_SPOT.y; x -= TABLE.r * 2 + 2; } }
+  cue.x = x; cue.y = y; cue.vx = 0; cue.vy = 0; cue.on = true;
+  return { scratch: true };
+}
+
+/* 【8ボール】止まったあとの決まり（本物の主なルール）。
+   ・最初のショット（ブレイク）のあとも、グループは決まらない。決まるのは、そのあとで最初に落とした球から（ソリッド／ストライプ）
+   ・自分のグループの球を落として、反則がなければ、続けて打てる。そうでなければ交代
+   ・反則（手球が落ちた／どの球にも当たらない／最初に当てた球が違う／何も落ちず、クッションにも当たらない）は、相手が手球を好きな場所に置ける
+   ・自分の球を全部落としたあとに、8番を落とせば勝ち。それより前に8番を落とす、または8番と同時に反則をすると負け（ブレイクで8番が落ちたときは、置き直し） */
+function endShot(game) {
+  if (game.mode === "nine") return endShotNine(game);
+  const s = game.shot;
+  const me = game.turn, opp = 1 - me;
+  const cue = cueBall(game);
+  const pocketed = s.pocketed.filter((id) => id !== 0);
+  const scratch = !cue.on;
+  const wasBreak = game.breakShot;
+  let foul = false, reason = "";
+  if (scratch) { foul = true; reason = "手球がポケットに落ちた"; }
+  else if (s.first === null) { foul = true; reason = "どの球にも当たらなかった"; }
+  else if (s.groupBefore) {
+    const need = s.onEightBefore ? "eight" : s.groupBefore;
+    if (groupOf(s.first) !== need) { foul = true; reason = s.onEightBefore ? "最初に8番に当てなかった" : "最初に自分の球に当てなかった"; }
+  } else if (s.first === 8 && !wasBreak) { foul = true; reason = "グループが決まる前に8番に当てた"; }
+  if (!foul && pocketed.length === 0 && !s.rail) { foul = true; reason = "どの球もクッションに当たらなかった"; }
+
+  let assigned = false, winner = null;
+  const eightIn = pocketed.includes(8);
+  if (eightIn) {
+    if (wasBreak) {   // ブレイクで8番が落ちたら、置き直し
+      const p = rackPos(2, 1);
+      const spot = freeSpotNear(game, p.x, p.y, 8);
+      const e = game.balls.find((b) => b.id === 8); e.on = true; e.x = spot.x; e.y = spot.y; e.vx = 0; e.vy = 0;
+      game.pocketed = game.pocketed.filter((id) => id !== 8);
+    } else { winner = s.onEightBefore && !foul ? me : opp; }
+  }
+  if (!winner && !wasBreak && !foul && !game.groups[me]) {
+    const first = pocketed.find((id) => id !== 8);
+    if (first) { const g = groupOf(first); game.groups[me] = g; game.groups[opp] = g === "solid" ? "stripe" : "solid"; assigned = true; }
+  }
+  const mine = game.groups[me];
+  const keep = !foul && !winner && pocketed.some((id) => id !== 8 && (wasBreak || !mine || groupOf(id) === mine));
+  game.breakShot = false;
+  game.shot = null;
+  if (winner !== null) { game.over = true; game.winner = winner; return { foul, reason, switched: false, winner, assigned }; }
+  if (foul) game.fouls += 1;
+  if (scratch) { const spot = freeSpotNear(game, HEAD_SPOT.x, HEAD_SPOT.y, 0); cue.x = spot.x; cue.y = spot.y; cue.vx = 0; cue.vy = 0; cue.on = true; }
+  const switched = !keep;
+  if (switched) game.turn = opp;
+  game.inHand = foul;
+  return { foul, reason, switched, winner: null, assigned };
+}
+
+/* 【9ボール】止まったあとの決まり：
+   ・いつも、盤の上でいちばん小さい番号の球に、最初に当てる（当てたあとなら、どの球を落としてもよい）
+   ・反則（手球が落ちた／どの球にも当たらない／最初に当てた球が違う／何も落ちず、クッションにも当たらない）は、相手が手球を好きな場所に置ける
+   ・9番を、反則なしで落とせば勝ち（ブレイクでも、あいだの球でも同じ）。反則と同時に9番が落ちたら、9番は置き直し
+   ・球を落として反則がなければ、続けて打てる。そうでなければ交代 */
+function endShotNine(game) {
+  const s = game.shot;
+  const me = game.turn, opp = 1 - me;
+  const cue = cueBall(game);
+  const pocketed = s.pocketed.filter((id) => id !== 0);
+  const scratch = !cue.on;
+  let foul = false, reason = "";
+  if (scratch) { foul = true; reason = "手球がポケットに落ちた"; }
+  else if (s.first === null) { foul = true; reason = "どの球にも当たらなかった"; }
+  else if (s.first !== s.lowestBefore) { foul = true; reason = `最初に${s.lowestBefore}番に当てなかった`; }
+  if (!foul && pocketed.length === 0 && !s.rail) { foul = true; reason = "どの球もクッションに当たらなかった"; }
+  let winner = null;
+  if (pocketed.includes(9)) {
+    if (!foul) winner = me;
+    else {
+      const spot = freeSpotNear(game, FOOT_SPOT.x + 2 * RACK_D * 0.866, FOOT_SPOT.y, 9);
+      const e = game.balls.find((b) => b.id === 9); e.on = true; e.x = spot.x; e.y = spot.y; e.vx = 0; e.vy = 0;
+      game.pocketed = game.pocketed.filter((id) => id !== 9);
+    }
+  }
+  const keep = !foul && !winner && pocketed.length > 0;
+  game.breakShot = false;
+  game.shot = null;
+  if (winner !== null) { game.over = true; game.winner = winner; return { foul, reason, switched: false, winner, assigned: false }; }
+  if (foul) game.fouls += 1;
+  if (scratch) { const spot = freeSpotNear(game, HEAD_SPOT.x, HEAD_SPOT.y, 0); cue.x = spot.x; cue.y = spot.y; cue.vx = 0; cue.vy = 0; cue.on = true; }
+  const switched = !keep;
+  if (switched) game.turn = opp;
+  game.inHand = foul;
+  return { foul, reason, switched, winner: null, assigned: false };
+}
+
+/* 狙いの線：まっすぐ進んだとき、最初に当たる球（またはクッション）までの線と、当たったあとの向き。画面の狙いの表示用（球の動きは使わない・線だけの計算） */
+function aimLine(game, angle) {
+  const cue = cueBall(game);
+  const dx = Math.cos(angle), dy = Math.sin(angle);
+  let best = { t: Infinity, ball: null };
+  for (const b of game.balls) {
+    if (!b.on || b.id === 0) continue;
+    const ox = b.x - cue.x, oy = b.y - cue.y;
+    const proj = ox * dx + oy * dy;
+    if (proj <= 0) continue;
+    const perp2 = ox * ox + oy * oy - proj * proj;
+    const rr = (TABLE.r * 2) ** 2;
+    if (perp2 >= rr) continue;
+    const t = proj - Math.sqrt(rr - perp2);
+    if (t < best.t) best = { t, ball: b };
+  }
+  let wall = Infinity;
+  if (dx > 0) wall = Math.min(wall, (TABLE.w - TABLE.r - cue.x) / dx); else if (dx < 0) wall = Math.min(wall, (TABLE.r - cue.x) / dx);
+  if (dy > 0) wall = Math.min(wall, (TABLE.h - TABLE.r - cue.y) / dy); else if (dy < 0) wall = Math.min(wall, (TABLE.r - cue.y) / dy);
+  const t = Math.min(best.t, wall);
+  const out = { x1: cue.x, y1: cue.y, x2: cue.x + dx * t, y2: cue.y + dy * t, hit: null, tx: 0, ty: 0, cx: 0, cy: 0 };
+  if (best.t <= wall && best.ball) {
+    const b = best.ball;
+    out.hit = b.id;
+    const nx = b.x - out.x2, ny = b.y - out.y2, nl = Math.hypot(nx, ny) || 1;   // 当てた球が進む向き
+    out.tx = nx / nl; out.ty = ny / nl;
+    const dot = dx * out.tx + dy * out.ty;                                        // 手球が、横にそれる向き
+    const px = dx - dot * out.tx, py = dy - dot * out.ty, pl = Math.hypot(px, py);
+    if (pl > 0.02) { out.cx = px / pl; out.cy = py / pl; }
+  }
+  return out;
+}
+return { TABLE, POCKETS, POCKET_R, PHYS, HEAD_SPOT, FOOT_SPOT, BALL_COLORS, groupOf, newGame, cueBall, isRest, remaining, isCleared, lowestBall, groupLeft, snapshot, restore, shoot, step, runToRest, canPlace, placeCue, settle, endShot, aimLine };
+})();
+/* ===== billiards-core: end ===== */
+
 async function keshiRoomLoad(deps, uid, roomId) {
   if (typeof roomId !== "string" || !/^[A-Za-z0-9]{10,40}$/.test(roomId)) return { error: { status: 400, error: "bad_request" } };
   const raw = await deps.firestore.getRaw(`gameRooms/${roomId}`);
@@ -6602,7 +8482,7 @@ async function keshiRoomNew(deps, room, now) {
   const st = cur.map((c) => keshiStats(c.eq));
   const starter = Math.floor(deps.random() * 2) % 2;   // 先に弾く人は、ルームを作った人とは関係なく、ランダム（ゲームを始めるたびに決める）。そのあとは1本ごとに交互（keshiRoomBoutEnd）
   return {
-    gid: slotRandomHex(6), order, names: room.members.slice(0, 2), eq: cur.map((c) => c.eq), color: cur.map((c) => c.color), rt: st.map((s) => s.rating), par: st.map(keshiPhys),
+    gid: slotRandomHex(6), order, names: room.members.slice(0, 2), eq: cur.map((c) => c.eq), color: cur.map((c) => c.color), en: cur.map((c) => c.name || ""), tt: cur.map((c) => c.title || ""), rt: st.map((s) => s.rating), par: st.map(keshiPhys),
     bout: 1, starter, cur: starter, flicks: 0, wins: [0, 0], hist: [], pos: keshiStartPos(), last: null, miss: [0, 0],
     deadline: now + KESHI_TURN_MS + 4000, at: now, done: false, winner: -1, reason: ""
   };
@@ -6657,6 +8537,122 @@ async function keshiRoomTimeout(deps, uid, body) {
   else { y.cur = 1 - y.cur; y.deadline = now + KESHI_TURN_MS; }
   if (!(await keshiRoomWrite(deps, cur, y))) { const again = await keshiRoomLoad(deps, uid, body.roomId); return again.error || keshiRoomView(again.data.keshi, now); }
   return keshiRoomView(y, now);
+}
+
+/* =========================================================
+   🎱 ビリヤードの2人対戦（ゲームルーム）：8ボール／9ボール。コインは使わない
+   ・球の位置・グループ・手番・勝ち負けは、Worker が gameRooms/{roomId} の billiards に書く（ブラウザは「どの向きに、どれだけの強さで、どこを突くか」を頼むだけ）。
+   ・打ったあとの動きは、Worker が画面と同じ計算（BILLIARDS＝yubilliards-core.js の写し）でその場で最後まで進めて、結果（球の位置・反則・勝ち負け）を決める。ズルはできない。
+   ・画面には、打つ前の球の位置（last.pre）と打ち方（last）が届く。画面は同じ計算で動きを再生し、終わったら、Worker が決めた位置にそろえる。
+   ・持ち時間は1回60秒。過ぎたら、番が相手に移る（相手は手球を好きな場所に置ける）。2回続けて放置した人は負け。
+   ・公開：worldConfig/yuslot の billiardsPublished（最上位管理者だけが切り替える）。公開されたあとも、遊べるのは、ゆうChatサポーターと最上位管理者だけ（2人とも）。非公開のあいだは、最上位管理者だけ。
+========================================================= */
+const BILLIARDS_TURN_MS = 60000;
+const BILLIARDS_MISS_LIMIT = 2;
+async function billiardsRoomLoad(deps, uid, roomId) {
+  if (typeof roomId !== "string" || !/^[A-Za-z0-9]{10,40}$/.test(roomId)) return { error: { status: 400, error: "bad_request" } };
+  const raw = await deps.firestore.getRaw(`gameRooms/${roomId}`);
+  if (!raw) return { error: { status: 404, error: "no_room" } };
+  const data = decodeFields(raw.fields);
+  if (data.gameType !== "billiards") return { error: { status: 400, error: "bad_request" } };
+  const uids = Array.isArray(data.memberUids) ? data.memberUids : [];
+  if (!uids.includes(uid)) return { error: { status: 403, error: "not_member" } };
+  const { billiards } = await slotGetConfig(deps);
+  if (!billiards && !slotIsTopAdmin(deps, uid)) return { error: { status: 403, error: "not_published" } };
+  if (!(await billiardsAllowed(deps, uid, billiards))) return { error: { status: 403, error: "supporter_only" } };
+  return { data, updateTime: raw.updateTime, roomId, published: billiards };
+}
+const billiardsRoomView = (y, now) => ({ ok: true, billiards: y, serverNowMs: now });
+async function billiardsRoomWrite(deps, cur, billiards) {
+  const fs = deps.firestore;
+  try {
+    await fs.commit([{
+      update: { name: fs.docName(`gameRooms/${cur.roomId}`), fields: encodeFields({ billiards }) }, updateMask: { fieldPaths: ["billiards"] },
+      updateTransforms: [{ fieldPath: "updatedAt", setToServerValue: "REQUEST_TIME" }], currentDocument: { updateTime: cur.updateTime }
+    }]);
+    return true;
+  } catch (error) { if (isRetryableCommitError(error)) return false; throw error; }
+}
+function billiardsRoomNew(deps, room, mode, prevScore, now) {
+  const game = BILLIARDS.newGame(mode);
+  const starter = Math.floor(deps.random() * 2) % 2;   // 最初に打つ（ブレイク）人は、ランダム
+  game.turn = starter;
+  return {
+    gid: slotRandomHex(6), mode, order: room.memberUids.slice(0, 2), names: room.members.slice(0, 2), cur: starter, st: BILLIARDS.snapshot(game),
+    last: null, miss: [0, 0], score: prevScore, deadline: now + BILLIARDS_TURN_MS + 4000, at: now, done: false, winner: -1, reason: ""
+  };
+}
+/* ゲームを始める。最初は、ルームを作った人が、8ボールか9ボールかを選んで始める。終わったあとの「もう一度」は rematch: true（どちらからでも） */
+async function billiardsRoomStart(deps, uid, body) {
+  const cur = await billiardsRoomLoad(deps, uid, body?.roomId);
+  if (cur.error) return cur.error;
+  const d = cur.data, now = deps.now();
+  if (!Array.isArray(d.members) || !Array.isArray(d.memberUids) || d.memberUids.length < 2 || d.status !== "playing") return { status: 409, error: "not_ready" };
+  const y = d.billiards;
+  const same = y && Array.isArray(y.order) && y.order[0] === d.memberUids[0] && y.order[1] === d.memberUids[1];
+  if (same && (!y.done || body?.rematch !== true)) return billiardsRoomView(y, now);
+  if (!same && d.ownerUid !== uid) return { status: 409, error: "not_owner" };
+  for (const u of d.memberUids.slice(0, 2)) if (!(await billiardsAllowed(deps, u, cur.published))) return { status: 409, error: u === uid ? "supporter_only" : "opponent_not_supporter" };   // 2人とも、サポーター（または管理者）
+  const mode = body?.mode === "nine" ? "nine" : body?.mode === "eight" ? "eight" : (same && y.mode) || "eight";
+  const fresh = billiardsRoomNew(deps, d, mode, same && Array.isArray(y.score) ? y.score : [0, 0], now);
+  if (!(await billiardsRoomWrite(deps, cur, fresh))) { const again = await billiardsRoomLoad(deps, uid, body.roomId); return again.error || billiardsRoomView(again.data.billiards || fresh, now); }
+  return billiardsRoomView(fresh, now);
+}
+/* 打つ。body：{ roomId, gid, angle（ラジアン）, power（0〜1）, spin（−1〜1 押し引き）, side（−1〜1 左右）, place:{x,y}（手球を置く権利があるときの置き場所） } */
+async function billiardsRoomShoot(deps, uid, body) {
+  const cur = await billiardsRoomLoad(deps, uid, body?.roomId);
+  if (cur.error) return cur.error;
+  const now = deps.now(), y = cur.data.billiards;
+  if (!y || y.done === true) return { status: 409, error: "no_game" };
+  if (body?.gid !== y.gid) return { status: 409, error: "stale" };
+  if (y.order[y.cur] !== uid) return { status: 409, error: "not_your_turn" };
+  if (now > y.deadline + 2000) return { status: 409, error: "timeout" };
+  const angle = Number(body?.angle), power = Number(body?.power), spin = Number(body?.spin || 0), side = Number(body?.side || 0);
+  if (![angle, power, spin, side].every(Number.isFinite) || power < 0.03 || power > 1.0001 || Math.abs(angle) > 100) return { status: 400, error: "bad_request" };
+  const game = BILLIARDS.restore(y.mode, y.st), pre = y.st;
+  let place = null;
+  if (game.inHand) {
+    if (body?.place && typeof body.place === "object") {
+      const px = Number(body.place.x), py = Number(body.place.y);
+      if (!Number.isFinite(px) || !Number.isFinite(py) || !BILLIARDS.placeCue(game, px, py)) return { status: 400, error: "bad_place" };
+      place = { x: px, y: py };
+    }
+    game.inHand = false;
+  }
+  if (!BILLIARDS.shoot(game, angle, Math.min(1, power), Math.max(-1, Math.min(1, spin)), Math.max(-1, Math.min(1, side)))) return { status: 400, error: "bad_request" };
+  const ticks = BILLIARDS.runToRest(game, 6000);
+  for (const b of game.balls) if (b.on && (b.vx || b.vy)) { b.vx = 0; b.vy = 0; }   // 念のため：上限までに止まらなかった球は、そこで止める
+  const dropped = game.shot.pocketed.slice();
+  const res = BILLIARDS.endShot(game);
+  const by = y.cur;
+  y.last = { n: (y.last ? y.last.n : 0) + 1, by, pre, place, angle, power: Math.min(1, power), spin: Math.max(-1, Math.min(1, spin)), side: Math.max(-1, Math.min(1, side)), ticks, dropped, foul: res.foul, reason: res.reason, assigned: res.assigned, switched: res.switched };
+  y.st = BILLIARDS.snapshot(game); y.cur = game.turn; y.miss[by] = 0; y.at = now;
+  if (game.over) { y.done = true; y.winner = game.winner; y.reason = "finished"; if (Array.isArray(y.score)) y.score[game.winner] += 1; }
+  else y.deadline = now + BILLIARDS_TURN_MS + Math.round(ticks * 1000 / 60) + 1500;
+  if (!(await billiardsRoomWrite(deps, cur, y))) return { status: 409, error: "busy" };
+  return billiardsRoomView(y, now);
+}
+/* 持ち時間が過ぎたとき（どちらの画面からでも呼べる）。番が相手に移り、相手は手球を好きな場所に置ける。2回続けて放置した人は負け */
+async function billiardsRoomTimeout(deps, uid, body) {
+  const cur = await billiardsRoomLoad(deps, uid, body?.roomId);
+  if (cur.error) return cur.error;
+  const y = cur.data.billiards, now = deps.now();
+  if (!y || y.done === true) return billiardsRoomView(y || null, now);
+  const n = y.last ? y.last.n : 0;
+  if (body?.gid !== y.gid || Number(body?.n) !== n || Number(body?.turn) !== y.cur) return billiardsRoomView(y, now);   // もう次の番に進んでいる
+  if (now < y.deadline) return { status: 409, error: "too_early" };
+  const by = y.cur;
+  y.miss[by] += 1; y.at = now;
+  const pre = y.st;
+  if (y.miss[by] >= BILLIARDS_MISS_LIMIT) { y.done = true; y.winner = 1 - by; y.reason = "timeout"; if (Array.isArray(y.score)) y.score[1 - by] += 1; y.last = { n: n + 1, by, pre, timeout: true }; }
+  else {
+    const game = BILLIARDS.restore(y.mode, y.st);
+    game.turn = 1 - by; game.inHand = true;
+    y.st = BILLIARDS.snapshot(game); y.cur = 1 - by; y.deadline = now + BILLIARDS_TURN_MS;
+    y.last = { n: n + 1, by, pre, timeout: true };
+  }
+  if (!(await billiardsRoomWrite(deps, cur, y))) { const again = await billiardsRoomLoad(deps, uid, body.roomId); return again.error || billiardsRoomView(again.data.billiards, now); }
+  return billiardsRoomView(y, now);
 }
 
 /* 管理者：最近ログインした人を、最強決定戦（消しバトのリーグ戦）に、まとめてエントリーさせる。
@@ -6721,15 +8717,934 @@ export async function runDailyWatchdogTick(env = {}, scheduledTime = Date.now(),
   const d = deps || createDefaultDeps(env);
   const doc = await d.firestore.get("rankings/assets");
   if (doc && doc.date === today && doc.complete === true) { dailyWatchDone.add(today); return { skipped: "done" }; }
+  /* 管理者の画面で「見守りが何をしたか」が分かるように、結果を1件だけ書く（未完了の日の確認時刻だけ。1日最大8回） */
+  const note = async (result, status = null) => { try { await d.firestore.set("economyStats/dailyWatch", { date: today, result, status, atMs: scheduledTime }); } catch { /* 記録できなくても、手動実行の依頼は続ける */ } };
   const token = env.GITHUB_DISPATCH_TOKEN;
-  if (!token) { console.warn("ゆう経済の今日の分が未完了ですが、GITHUB_DISPATCH_TOKEN が未登録のため、手動実行を頼めません"); return { skipped: "no_token" }; }
+  if (!token) { console.warn("ゆう経済の今日の分が未完了ですが、GITHUB_DISPATCH_TOKEN が未登録のため、手動実行を頼めません"); await note("no_token"); return { skipped: "no_token" }; }
   const res = await fetchImpl(`https://api.github.com/repos/${DAILY_WATCH_REPO}/actions/workflows/derby-runner.yml/dispatches`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "yuuchat-notify", "Content-Type": "application/json" },
     body: JSON.stringify({ ref: "main" })
   });
-  if (res.status !== 204) { console.warn("derby-runner の手動実行を頼めませんでした", res.status); return { dispatched: false, status: res.status }; }
+  if (res.status !== 204) { console.warn("derby-runner の手動実行を頼めませんでした", res.status); await note("dispatch_failed", res.status); return { dispatched: false, status: res.status }; }
+  await note("dispatched", 204);
   return { dispatched: true };
+}
+
+/* =========================================================
+   🛠 ゆう経済の1日1回の処理（株価・利息・ゆう税・ボーナス・総資産ランキング）を、この Worker 自身で行う
+   ・これまでは GitHub Actions の derby-runner（日本時間 13:00 以降）と、1時間おきのランキング更新（9:00〜16:59）が行っていた。
+     GitHub の定期実行は、遅れたり、まったく来ない日がある（来ない日は、株価もランキングも止まる）。
+   ・毎分動くこの Worker が、13:00 から決まった数回の分に、今日の分が済んでいるか（rankings/assets の date と complete）を確かめ、
+     済んでいなければ、そのまま行う（株価の更新 → 利息・返済期限切れ・ゆう税・追加ボーナス → 総資産ランキング → 経済の毎日の記録）。
+     計算は derby-runner/economy.mjs と同じ（同じ入力から同じ結果になることを、テストで確かめている）。何回動いても二重にならない（日付の印と、更新時刻の条件つきの書き込み）。
+   ・総資産ランキングの1時間おきの更新も、9:05〜16:25 に行う（rankings/assets の users・userCount・liveUpdatedAt だけを書く）。
+   ・読み取り：確かめる分に rankings/assets を1件。行うときだけ market/current 1・users 全件 1回。書き込み：market/current 1・変わる人だけ・rankings/assets 1・economyStats/history 1。
+   ・株価の乱数の種：Secret「STOCK_SEED_SECRET」があればそれ、無ければ FIREBASE_SERVICE_ACCOUNT の秘密鍵のハッシュ（derby-runner と同じ作り方。鍵そのものは使わない）。どちらも無ければ株価は更新しない。
+========================================================= */
+const DJ_STOCK_NEWS = {
+  YGM: {
+    good: [
+      "新作RPG「ユウクエスト」の予約が過去最高を記録",
+      "人気シリーズの続編を電撃発表",
+      "海外の大手配信サイトでの独占配信が決定",
+      "スマホ向け新作が無料ランキング1位を獲得",
+      "eスポーツ大会の公式スポンサー契約を締結",
+      "アニメ化プロジェクトが始動、関連グッズも好調",
+      "年末商戦の売上が予想を大きく上回る",
+      "オンラインゲームの同時接続数が過去最高に",
+      "有名クリエイターが開発チームに加入",
+      "VR対応の新作体験会に長蛇の列",
+      "ゲーム大賞でグランプリを受賞",
+      "大型アップデートで休眠ユーザーが続々復帰",
+      "人気キャラクターのコラボカフェが大盛況",
+      "海外売上比率が初めて5割を突破",
+      "新しいゲーム機向けに主力タイトルを投入",
+      "サブスクリプションの会員数が100万人を突破",
+      "映画化が決定し、話題がSNSで拡散",
+      "インディーゲーム支援プログラムが好評",
+      "自社イベントのチケットが即日完売",
+      "過去作のリマスター版が想定の3倍の販売",
+      "ゲーム配信者との提携で認知度が急上昇",
+      "新しいスタジオを開設し開発体制を強化",
+      "学習用ゲームが全国の学校で採用",
+      "大手玩具メーカーとの業務提携を発表",
+      "通期の利益予想を上方修正",
+      "株主優待にゲーム内アイテムを追加",
+      "人気タイトルのダウンロード数が1億回を突破",
+      "クラウドゲーム事業が黒字化",
+      "音楽ゲームの楽曲が音楽配信ランキング入り",
+      "新作の世界同時発売日が決定"
+    ],
+    bad: [
+      "期待の新作の発売が半年延期に",
+      "オンラインゲームで大規模なサーバー障害",
+      "人気タイトルの不具合で返金対応へ",
+      "主要クリエイターが独立を発表",
+      "ガチャの表示に誤りがあり運営が謝罪",
+      "海外での販売が想定を大きく下回る",
+      "新作の評価がレビューサイトで低迷",
+      "開発費が膨らみ通期の利益予想を下方修正",
+      "大型イベントが天候不良で中止に",
+      "人気キャラクターの著作権を巡りトラブル",
+      "スマホゲームのユーザー数が減少傾向",
+      "競合他社が類似タイトルを格安で発売",
+      "セキュリティ問題でアカウントの一部が流出か",
+      "eスポーツ大会で運営トラブルが発生",
+      "コラボ企画が直前で中止に",
+      "サブスクリプションの解約が増加",
+      "アップデートが不評で炎上",
+      "開発スタジオの一部閉鎖を発表",
+      "ゲーム機向け新作の出荷数が伸び悩む",
+      "海外子会社の業績が悪化",
+      "人気シリーズの続編が開発中止に",
+      "広告費の増加で利益が圧迫",
+      "主力タイトルのサービス終了を発表",
+      "映画版の公開が延期に",
+      "不正ツールの横行でランキングが混乱",
+      "年末商戦の売上が前年を下回る",
+      "大型アップデートの配信が延期",
+      "クラウドゲーム事業の赤字が拡大",
+      "人気配信者との契約が終了",
+      "新作の初週販売本数が予想を下回る"
+    ]
+  },
+  YMT: {
+    good: [
+      "ネット通販の注文数が過去最高を更新",
+      "全国に新店舗を20店オープン",
+      "当日配送エリアを大幅に拡大",
+      "プライベートブランド商品が大ヒット",
+      "ポイント還元キャンペーンで来店客が急増",
+      "物流センターの自動化でコストを削減",
+      "人気ブランドとの独占販売契約を締結",
+      "年末セールの売上が前年比150%に",
+      "会員数が1000万人を突破",
+      "地方の商店街と共同で新サービスを開始",
+      "無人レジの導入で待ち時間を大幅短縮",
+      "食品の宅配サービスが共働き世帯に好評",
+      "アプリのダウンロード数がランキング1位に",
+      "海外向け越境通販が好調",
+      "環境に優しい梱包が消費者から高評価",
+      "ドローン配送の実証実験に成功",
+      "既存店の売上が12か月連続で前年超え",
+      "大型ショッピングモールの出店が決定",
+      "通期の利益予想を上方修正",
+      "ライブコマースの視聴者数が急増",
+      "人気キャラクターとのコラボ商品が即完売",
+      "返品無料サービスで顧客満足度が向上",
+      "サブスク型の定期便サービスが好調",
+      "新しい決済方法の導入で購入率が上昇",
+      "業界の顧客満足度調査で1位を獲得",
+      "季節商品の売れ行きが想定を上回る",
+      "配送スタッフの待遇改善で人材確保が進む",
+      "大手メーカーと共同で限定商品を開発",
+      "AIによる在庫管理で売れ残りが減少",
+      "株主への配当を増やすと発表"
+    ],
+    bad: [
+      "物流センターで大規模なシステム障害",
+      "配送の遅れが相次ぎ苦情が増加",
+      "人件費の上昇で利益が圧迫",
+      "競合の格安通販に顧客が流出",
+      "プライベートブランド商品で自主回収",
+      "既存店の売上が前年を下回る",
+      "大型店舗の閉店を発表",
+      "会員情報の一部が流出した可能性",
+      "ポイント制度の改悪に不満の声",
+      "海外事業から撤退を発表",
+      "仕入れ価格の高騰で値上げへ",
+      "年末セールの売上が想定を下回る",
+      "配送料の値上げで注文数が減少",
+      "新物流センターの稼働が延期",
+      "大雨の影響で一部地域への配送を停止",
+      "人気ブランドとの契約が終了",
+      "アプリの不具合で注文ができない状態に",
+      "通期の利益予想を下方修正",
+      "在庫の積み上がりで値下げ販売が増加",
+      "出店計画を大幅に縮小",
+      "返品の増加でコストが膨らむ",
+      "表示価格の誤りで大量注文が発生",
+      "配送スタッフ不足でサービスを一部休止",
+      "決済システムの障害で売上機会を逃す",
+      "ライブコマース事業が伸び悩む",
+      "季節商品の売れ行きが不振",
+      "競合が同じ地域に大型店を出店",
+      "広告費の増加が利益を圧迫",
+      "取引先の倒産で商品の供給が滞る",
+      "顧客満足度調査で順位が大きく後退"
+    ]
+  },
+  YFD: {
+    good: [
+      "新商品のスナック菓子が大ヒット",
+      "人気レストランチェーンを買収",
+      "健康志向の新ブランドが若者に人気",
+      "海外の大手スーパーで販売開始",
+      "冷凍食品の売上が過去最高に",
+      "テレビ番組で紹介された商品が品切れ続出",
+      "原材料の調達コストが下がり利益が改善",
+      "新しい工場が完成し生産能力が倍増",
+      "季節限定メニューが話題に",
+      "給食向けの新サービスが全国で採用",
+      "人気カフェとのコラボ商品が即完売",
+      "食品コンテストで金賞を受賞",
+      "宅配サービスとの提携で注文が急増",
+      "通期の利益予想を上方修正",
+      "賞味期限を延ばす新技術を開発",
+      "飲食店の来店客数が前年比120%に",
+      "植物由来の新食品が注目を集める",
+      "地域の名産品を使った商品がヒット",
+      "海外の展示会で大型契約を獲得",
+      "人気スポーツ選手と広告契約",
+      "食品ロス削減の取り組みが高評価",
+      "新業態の店舗に行列ができる",
+      "アプリ会員限定メニューで客単価が上昇",
+      "ロングセラー商品の売上がさらに伸びる",
+      "健康食品の新ラインナップを発表",
+      "大手コンビニでの取り扱いが決定",
+      "株主優待に人気商品の詰め合わせを追加",
+      "テイクアウト需要の増加で売上好調",
+      "自社農園の拡大で原材料を安定確保",
+      "配当の増額を発表"
+    ],
+    bad: [
+      "主力商品で異物混入が発覚し自主回収",
+      "原材料の高騰で値上げへ",
+      "工場の設備故障で生産が一時停止",
+      "飲食店の来店客数が減少",
+      "新メニューの評判が振るわず",
+      "海外工場で品質問題が発生",
+      "天候不順で原材料の収穫量が減少",
+      "人気商品の販売を終了",
+      "食品表示の誤りが見つかり謝罪",
+      "物流費の上昇で利益が圧迫",
+      "競合が同じ価格帯で新商品を投入",
+      "店舗の一部閉鎖を発表",
+      "通期の利益予想を下方修正",
+      "冷凍食品の売上が伸び悩む",
+      "コラボ商品が予定より売れず在庫が増加",
+      "人手不足で一部店舗の営業時間を短縮",
+      "健康ブームの一服で関連商品が不振",
+      "海外での販売許可の取得が遅れる",
+      "大手コンビニとの取引が縮小",
+      "SNSで商品の味の変更に批判が集まる",
+      "電気代の高騰で製造コストが上昇",
+      "新工場の稼働が延期",
+      "買収したレストランチェーンが赤字",
+      "食品ロスの増加が問題に",
+      "広告に起用したタレントの不祥事",
+      "季節限定メニューが材料不足で販売中止",
+      "宅配サービスとの提携が終了",
+      "人気商品の容量を減らし値段据え置きに批判",
+      "海外事業の業績が悪化",
+      "配当の減額を発表"
+    ]
+  },
+  YEN: {
+    good: [
+      "新型の太陽光パネルの発電効率が世界最高水準に",
+      "大型の洋上風力発電所の建設が決定",
+      "電気料金の新プランで契約数が急増",
+      "次世代バッテリーの量産に成功",
+      "政府の再生可能エネルギー支援策の対象に",
+      "電気自動車の充電スタンドを全国に拡大",
+      "海外の発電プロジェクトを受注",
+      "燃料費の下落で利益が大幅に改善",
+      "水素エネルギーの実証実験に成功",
+      "地熱発電所が予定より早く稼働",
+      "大手メーカーと蓄電池の共同開発を発表",
+      "電力の安定供給で顧客満足度が向上",
+      "通期の利益予想を上方修正",
+      "スマートメーターの導入で業務効率が向上",
+      "工場向けの省エネサービスが好調",
+      "新しい送電網の整備で供給能力が増加",
+      "環境に配慮した経営が投資家から高評価",
+      "家庭用蓄電池の販売が過去最高に",
+      "バイオマス発電の燃料を安定確保",
+      "海外市場への進出が順調",
+      "電力の卸売価格の上昇で収益が拡大",
+      "新しい発電技術の特許を取得",
+      "地域の自治体と電力供給契約を締結",
+      "電気自動車メーカーと充電サービスで提携",
+      "AIによる需要予測で発電の無駄を削減",
+      "老朽化した発電所の更新が完了",
+      "再生可能エネルギーの比率が5割を突破",
+      "大口の企業向け契約を相次いで獲得",
+      "配当の増額を発表",
+      "株主優待に電気料金の割引を追加"
+    ],
+    bad: [
+      "発電所でトラブルが発生し運転を停止",
+      "燃料価格の高騰で利益が大幅に減少",
+      "台風の影響で広い範囲が停電",
+      "洋上風力発電所の建設が延期",
+      "新型バッテリーの量産が遅れる",
+      "電気料金の値上げで解約が増加",
+      "海外の発電プロジェクトで損失が発生",
+      "太陽光パネルの不具合で一部回収",
+      "通期の利益予想を下方修正",
+      "政府の補助金が縮小される見通し",
+      "送電網の工事が地域の反対で中断",
+      "競合の新規参入で価格競争が激化",
+      "水素エネルギー事業の採算が合わず縮小",
+      "地熱発電所の稼働が延期",
+      "システム障害で電気料金の請求を誤る",
+      "充電スタンドの利用が伸び悩む",
+      "環境への影響を巡り批判が集まる",
+      "大口顧客との契約が終了",
+      "電力の卸売価格の下落で収益が悪化",
+      "老朽化した設備の修理費が膨らむ",
+      "猛暑で電力の調達コストが急上昇",
+      "家庭用蓄電池の販売が不振",
+      "海外市場から撤退を発表",
+      "発電所の点検で不正が見つかる",
+      "バイオマス発電の燃料が不足",
+      "電力需給がひっ迫し節電を要請",
+      "スマートメーターの導入が遅れる",
+      "共同開発の提携が解消に",
+      "配当の減額を発表",
+      "大規模な設備投資で借入金が増加"
+    ]
+  },
+  YPY: {
+    good: [
+      "スマホ決済の利用者数が3000万人を突破",
+      "大手コンビニ全店で利用可能に",
+      "海外での決済サービスを開始",
+      "ポイント還元キャンペーンで取引額が急増",
+      "銀行と提携し新しい口座サービスを開始",
+      "決済手数料の収入が過去最高に",
+      "不正利用を防ぐ新しい認証技術を導入",
+      "個人間送金の利用が若者に広がる",
+      "通期の利益予想を上方修正",
+      "大手通販サイトとの提携を発表",
+      "公共料金の支払いに対応",
+      "加盟店数が200万店を突破",
+      "後払いサービスの利用が好調",
+      "セキュリティ評価で最高ランクを取得",
+      "地方自治体のキャッシュレス事業に採用",
+      "交通機関での利用が可能に",
+      "AIによる与信審査で貸し倒れが減少",
+      "新しいクレジットカードの申込が殺到",
+      "海外旅行者向けサービスが好評",
+      "家計簿アプリとの連携で利用が増加",
+      "大型商業施設で独占キャンペーン",
+      "給与のデジタル払いに対応",
+      "取引量の増加でシステム投資が実を結ぶ",
+      "業界の利用満足度調査で1位を獲得",
+      "中小店舗向けの手数料無料プランが好評",
+      "国際ブランドとの提携を発表",
+      "保険サービスの販売が好調",
+      "投資サービスの口座数が急増",
+      "配当の増額を発表",
+      "株主優待に決済ポイントを追加"
+    ],
+    bad: [
+      "大規模なシステム障害で決済が一時停止",
+      "不正利用の被害が相次ぎ補償へ",
+      "ポイント還元の縮小で利用者が減少",
+      "競合が手数料ゼロを打ち出し加盟店が流出",
+      "海外事業で損失が発生",
+      "金融当局から業務改善命令",
+      "個人情報の一部が流出した可能性",
+      "後払いサービスの貸し倒れが増加",
+      "通期の利益予想を下方修正",
+      "大手通販サイトとの提携が終了",
+      "決済手数料の引き下げで収益が悪化",
+      "新サービスの開始が延期",
+      "アプリの更新で使いにくくなったと不評",
+      "クレジットカード事業の赤字が拡大",
+      "交通機関での導入計画が白紙に",
+      "システム投資の費用が膨らむ",
+      "加盟店からの手数料値上げ反対が広がる",
+      "国際ブランドとの交渉が難航",
+      "キャンペーンの不具合でポイントを誤付与",
+      "投資サービスで顧客の損失が問題に",
+      "保険サービスの販売が伸び悩む",
+      "海外旅行者向けサービスを縮小",
+      "取引の承認に時間がかかるトラブル",
+      "給与デジタル払いの対応が遅れる",
+      "自治体のキャッシュレス事業の契約を失う",
+      "セキュリティ評価のランクが下がる",
+      "家計簿アプリとの連携を終了",
+      "経営陣の相次ぐ退任を発表",
+      "配当の減額を発表",
+      "大型キャンペーンの費用で赤字に"
+    ]
+  }
+};
+export const STOCK_NEWS_COPY = DJ_STOCK_NEWS;
+
+const DJ_STOCK_CODES = Object.keys(ASSET_STOCK_INITIAL_PRICES);   // YGM, YMT, YFD, YEN, YPY（derby-runner の STOCK_COMPANIES と同じ並び）
+const DJ_MIN_PRICE = 10;
+const DJ_BANK_INTEREST_RATE = 0.01, DJ_BANK_INTEREST_MAX = 100, DJ_BONUS_COINS = 500;
+const DJ_STOCK_DRIFT = 0.002, DJ_STOCK_VOLATILITY = 0.025, DJ_STOCK_PULL = 0.05, DJ_STOCK_EVENT_CHANCE = 0.03;
+const DJ_STOCK_EVENT_MIN = 0.15, DJ_STOCK_EVENT_MAX = 0.30, DJ_NEWS_GOOD_CHANCE = 0.55, DJ_NEWS_EFFECT_MIN = 0.04, DJ_NEWS_EFFECT_MAX = 0.10;
+const DJ_STOCK_DAY_MIN_CHANGE = -0.5, DJ_STOCK_DAY_MAX_CHANGE = 0.6, DJ_HISTORY_DAYS = 30, DJ_RECENT_NEWS_KEEP = 60, DJ_HISTORY_POINTS = 120;
+const DJ_TAX_FREE = 5000;
+const DJ_TAX_BRACKETS = [{ upTo: 10000, rate: 0.02 }, { upTo: 15000, rate: 0.04 }, { upTo: 20000, rate: 0.06 }, { upTo: Infinity, rate: 0.08 }];
+const DJ_DAILY_MINUTE_OF_DAY = 13 * 60;   // 日本時間 13:00
+/* 今日の分を確かめる時刻（日本時間の「0:00 からの分」）。13:00〜13:04 は毎分（すぐ済ませる）、そのあとは取りこぼしたときのやり直し */
+const DJ_DAILY_CHECK_MINUTES = [780, 781, 782, 783, 784, 795, 810, 840, 870, 920, 980, 1090, 1220, 1400];
+/* 総資産ランキングの1時間おきの更新（9:00〜16:59）：各時の :05 と :25（:25 は、:05 が取りこぼされたときだけ動く） */
+const DJ_RANK_LIVE_FROM_HOUR = 9, DJ_RANK_LIVE_TO_HOUR = 17, DJ_RANK_LIVE_FRESH_MS = 45 * 60000;
+
+export function djSeededRandom(seedText) {
+  let h = 1779033703 ^ seedText.length;
+  for (let i = 0; i < seedText.length; i++) {
+    h = Math.imul(h ^ seedText.charCodeAt(i), 3432918353);
+    h = (h << 13) | (h >>> 19);
+  }
+  let a = h >>> 0;
+  return () => {
+    a = (a + 0x6D2B79F5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+function djGaussian(rand) {
+  const u = Math.max(rand(), 1e-12), v = rand();
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+}
+const djHex = (bytes) => [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, "0")).join("");
+
+/* 株価の秘密値（derby-runner の getStockSeedSecret と同じ作り方） */
+export async function djStockSecret(env = {}) {
+  if (env.STOCK_SEED_SECRET) return String(env.STOCK_SEED_SECRET);
+  if (env.FIREBASE_SERVICE_ACCOUNT) {
+    try {
+      const key = JSON.parse(env.FIREBASE_SERVICE_ACCOUNT).private_key;
+      if (key) return djHex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`yuuchat-stock-seed:v1:${key}`)));
+    } catch { /* 読めなければ、秘密値なし */ }
+  }
+  return null;
+}
+async function djSecretSeed(secret, label) {
+  if (typeof secret !== "string" || secret.length === 0) throw new Error("stock secret missing");
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return djHex(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(label)));
+}
+function djDaysBetween(fromDate, toDate) {
+  if (!fromDate) return 0;
+  return Math.max(0, Math.round((Date.parse(`${toDate}T00:00:00Z`) - Date.parse(`${fromDate}T00:00:00Z`)) / 86400000));
+}
+
+export async function djPickDailyNews(dateText, recentNewsIds, secret) {
+  const rand = djSeededRandom(await djSecretSeed(secret, `${dateText}:news`));
+  const roll = rand();
+  const count = roll < 0.25 ? 1 : roll < 0.75 ? 2 : 3;
+  const codes = [...DJ_STOCK_CODES];
+  for (let i = codes.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [codes[i], codes[j]] = [codes[j], codes[i]]; }
+  const recent = new Set(recentNewsIds || []);
+  return codes.slice(0, count).map((code) => {
+    const kind = rand() < DJ_NEWS_GOOD_CHANCE ? "good" : "bad";
+    const list = DJ_STOCK_NEWS[code][kind].map((text, i) => ({ id: `${code}-${kind[0]}${String(i + 1).padStart(2, "0")}`, text }));
+    const fresh = list.filter((n) => !recent.has(n.id));
+    const pool = fresh.length ? fresh : list;
+    const chosen = pool[Math.floor(rand() * pool.length)];
+    const size = DJ_NEWS_EFFECT_MIN + (DJ_NEWS_EFFECT_MAX - DJ_NEWS_EFFECT_MIN) * rand();
+    return { id: chosen.id, code, kind, text: chosen.text, effectPct: Math.round((kind === "good" ? size : -size) * 1000) / 10 };
+  });
+}
+
+/* 前日の株価のまとめから、その日の株価を計算する（derby-runner の computeDailyMarket と同じ結果） */
+export async function djComputeDailyMarket(previous, dateText, secret) {
+  const prev = previous && previous.companies ? previous : { companies: Object.fromEntries(DJ_STOCK_CODES.map((c) => [c, { price: ASSET_STOCK_INITIAL_PRICES[c], history: [ASSET_STOCK_INITIAL_PRICES[c]] }])), recentNewsIds: [] };
+  const startDate = prev.startDate || dateText;
+  const days = djDaysBetween(startDate, dateText);
+  const news = await djPickDailyNews(dateText, prev.recentNewsIds || [], secret);
+  const companies = {};
+  const events = [];
+  for (const code of DJ_STOCK_CODES) {
+    const initial = ASSET_STOCK_INITIAL_PRICES[code];
+    const before = prev.companies[code] || { price: initial, history: [initial] };
+    const price = Math.max(DJ_MIN_PRICE, Number(before.price) || initial);
+    const rand = djSeededRandom(await djSecretSeed(secret, `${dateText}:${code}`));
+    const trend = initial * Math.pow(1 + DJ_STOCK_DRIFT, days);
+    let change = DJ_STOCK_DRIFT + djGaussian(rand) * DJ_STOCK_VOLATILITY + DJ_STOCK_PULL * Math.log(trend / price);
+    const eventRoll = rand();
+    const eventSize = DJ_STOCK_EVENT_MIN + (DJ_STOCK_EVENT_MAX - DJ_STOCK_EVENT_MIN) * rand();
+    if (eventRoll < DJ_STOCK_EVENT_CHANCE) { change += eventSize; events.push({ code, kind: "surge", pct: Math.round(eventSize * 1000) / 10 }); }
+    else if (eventRoll < DJ_STOCK_EVENT_CHANCE * 2) { change -= eventSize; events.push({ code, kind: "crash", pct: Math.round(-eventSize * 1000) / 10 }); }
+    news.filter((n) => n.code === code).forEach((n) => { change += n.effectPct / 100; });
+    change = Math.min(DJ_STOCK_DAY_MAX_CHANGE, Math.max(DJ_STOCK_DAY_MIN_CHANGE, change));
+    const next = Math.max(DJ_MIN_PRICE, Math.round(price * (1 + change)));
+    const history = [...(Array.isArray(before.history) ? before.history : [price]), next].slice(-DJ_HISTORY_DAYS);
+    companies[code] = { price: next, prevPrice: price, changePct: Math.round(((next - price) / price) * 1000) / 10, history };
+  }
+  return { date: dateText, startDate, companies, todayNews: news, events, recentNewsIds: [...(prev.recentNewsIds || []), ...news.map((n) => n.id)].slice(-DJ_RECENT_NEWS_KEEP) };
+}
+
+export function djTaxOf(total) {
+  let tax = 0, lo = DJ_TAX_FREE;
+  for (const b of DJ_TAX_BRACKETS) {
+    if (total <= lo) break;
+    tax += (Math.min(total, b.upTo) - lo) * b.rate;
+    lo = b.upTo;
+  }
+  return Math.floor(tax);
+}
+function djBank(bank) {
+  const b = bank && typeof bank === "object" ? bank : {};
+  return { ...b, deposit: Math.max(0, Math.floor(Number(b.deposit) || 0)), interestBase: Math.max(0, Math.floor(Number(b.interestBase) || 0)), loan: Math.max(0, Math.floor(Number(b.loan) || 0)) };
+}
+function djAssets(data, prices) {
+  const bank = djBank(data.bank);
+  const coins = Number(data.coins) || 0;
+  const stockValue = Object.entries(data.stocks && typeof data.stocks === "object" ? data.stocks : {}).reduce((s, [code, h]) => s + Math.max(0, Math.floor(Number(h?.qty) || 0)) * (Number(prices[code]) || 0), 0);
+  return { coins, deposit: bank.deposit, stockValue, loan: bank.loan, total: coins + bank.deposit + stockValue - bank.loan };
+}
+/* 総資産ランキング（同額は同じ順位。多い順、同額は名前の順） */
+export function djBuildRanking(entries) {
+  const sorted = [...entries].sort((a, b) => (b.total - a.total) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  let rank = 0, prev = null;
+  return sorted.map((e, i) => { if (e.total !== prev) { rank = i + 1; prev = e.total; } return { ...e, rank }; });
+}
+
+/* 1人分の1日1回の処理（利息 → 返済期限切れの自動返済 → ゆう税 → 追加ボーナス）。変更が無ければ null。
+   戻り値：{ coins（変えるときだけ）, bankSet（変える bank の項目だけ）, bonus, interest, repaid, tax }（derby-runner の applyDailyUserUpdate と同じ計算） */
+export function djApplyDailyUserUpdate(data, today, nowMs, prices = null) {
+  const bank = djBank(data.bank);
+  let coins = typeof data.coins === "number" ? data.coins : null;
+  let coinsChanged = false, bankChanged = false, interest = 0, repaid = null, bonus = false;
+
+  if ((bank.deposit > 0 || bank.interestBase > 0) && bank.interestDate !== today) {
+    interest = Math.min(Math.floor(Math.min(bank.deposit, bank.interestBase) * DJ_BANK_INTEREST_RATE), DJ_BANK_INTEREST_MAX);
+    bank.deposit += interest; bank.interestDate = today; bank.lastInterest = interest; bankChanged = true;
+  }
+  const due = typeof bank.loanDueAt === "string" ? Date.parse(bank.loanDueAt) : NaN;
+  if (bank.loan > 0 && Number.isFinite(due) && due <= nowMs && bank.overdueDate !== today) {
+    const fromDeposit = Math.min(bank.deposit, bank.loan);
+    bank.deposit -= fromDeposit; bank.loan -= fromDeposit;
+    const fromCoins = coins === null ? 0 : Math.min(Math.max(0, Math.floor(coins)), bank.loan);
+    if (coins !== null) coins -= fromCoins;
+    bank.loan -= fromCoins;
+    repaid = { date: today, amount: fromDeposit + fromCoins, fromDeposit, fromCoins, remaining: bank.loan };
+    bank.lastAutoRepay = repaid; bank.overdueDate = today; bank.overdue = bank.loan > 0;
+    if (bank.loan === 0) { bank.loanDueAt = null; bank.loanTakenAt = null; }
+    bankChanged = true;
+    if (fromCoins > 0) coinsChanged = true;
+  }
+  let tax = 0;
+  if (prices && bank.taxDate !== today) {
+    const cash = coins === null ? 0 : Math.max(0, Math.floor(coins));
+    const stockValue = djAssets(data, prices).stockValue;
+    const total = (coins === null ? 0 : coins) + bank.deposit + stockValue - bank.loan;
+    tax = Math.min(djTaxOf(total), cash + bank.deposit);
+    if (tax > 0) {
+      const fromCoins = Math.min(cash, tax), fromDeposit = tax - fromCoins;
+      if (fromCoins > 0) { coins -= fromCoins; coinsChanged = true; }
+      bank.deposit -= fromDeposit; bank.taxDate = today; bank.lastTax = tax; bankChanged = true;
+    }
+  }
+  if (bankChanged) bank.interestBase = bank.deposit;
+  if (coins !== null && data.bonus500Granted !== true) { coins += DJ_BONUS_COINS; bonus = true; coinsChanged = true; }
+  if (!bankChanged && !coinsChanged) return null;
+  const bankSet = {};
+  if (bankChanged) {
+    const old = djBank(data.bank);
+    Object.keys(bank).forEach((k) => { if (JSON.stringify(bank[k]) !== JSON.stringify(old[k]) || !(data.bank && k in data.bank)) bankSet[k] = bank[k]; });
+  }
+  return { coins: coinsChanged ? coins : null, bankSet, bonus, interest, repaid, tax };
+}
+
+/* users の1人分の書き込み（変えた項目だけ。更新時刻の条件つき） */
+function djUserWrite(fs, name, updateTime, change) {
+  const fields = {}, mask = [];
+  if (change.coins !== null) { fields.coins = encodeValue(change.coins); mask.push("coins"); }
+  Object.entries(change.bankSet).forEach(([k, v]) => { (fields.bank ||= { mapValue: { fields: {} } }).mapValue.fields[k] = encodeValue(v); mask.push(`bank.${k}`); });
+  if (change.bonus) { fields.bonus500Granted = encodeValue(true); mask.push("bonus500Granted"); }
+  const write = { update: { name: fs.docName(`users/${name}`), fields }, updateMask: { fieldPaths: mask }, currentDocument: { updateTime } };
+  if (change.bonus) write.updateTransforms = [{ fieldPath: "bonus500GrantedAt", setToServerValue: "REQUEST_TIME" }];
+  return write;
+}
+
+const djReadUsers = async (fs) => (await fs.query("users", [], { select: ["uid", "coins", "bank", "stocks", "bonus500Granted"] })).filter((u) => u.data && typeof u.data.coins === "number");
+
+let djDailyRunning = false;
+const djDailyDone = new Set();
+export function resetEconomyTickForTest() { djDailyRunning = false; djDailyDone.clear(); }
+
+/* 1日1回の処理の本体。戻り値：{ status: "ok" | "error" | "skipped", ... } */
+export async function runEconomyDaily(deps, env = {}, nowMs = Date.now()) {
+  const fs = deps.firestore;
+  const today = jstDateString(nowMs);
+  const result = { date: today, status: "skipped", errors: [] };
+  if (((nowMs + KAKU_JST) % KAKU_DAY_MS) < DJ_DAILY_MINUTE_OF_DAY * KAKU_MIN) { result.reason = "before_13"; return result; }
+  const rankingRaw = await fs.getRaw("rankings/assets");
+  const ranking = rankingRaw ? decodeFields(rankingRaw.fields) : null;
+  if (ranking && ranking.date === today && ranking.complete === true) { result.reason = "done"; return result; }
+
+  /* 1. 株価（まだ今日の分が無ければ計算して、「まだ無ければ作る」条件つきで書く） */
+  const marketRaw = await fs.getRaw("market/current");
+  let market = marketRaw ? decodeFields(marketRaw.fields) : null;
+  if (!market || market.date !== today) {
+    const secret = await djStockSecret(env);
+    if (!secret) throw new Error("stock secret missing");
+    const next = await djComputeDailyMarket(market, today, secret);
+    await fs.commit([{
+      update: { name: fs.docName("market/current"), fields: encodeFields({ ...next, updatedBy: "worker" }) },
+      updateTransforms: [{ fieldPath: "updatedAt", setToServerValue: "REQUEST_TIME" }],
+      currentDocument: marketRaw ? { updateTime: marketRaw.updateTime } : { exists: false }
+    }]);
+    market = next;
+    result.marketUpdated = true;
+  }
+  const prices = marketPricesOf(market);
+  result.news = (market.todayNews || []).map((n) => `${n.code}:${n.kind}`);
+
+  /* 2〜4. 利息・返済期限切れ・ゆう税・追加ボーナス（変わる人だけ。書く前に読んだ更新時刻と違っていたら、その人だけ読み直してやり直す） */
+  const users = await djReadUsers(fs);
+  Object.assign(result, { users: users.length, interestUsers: 0, interestTotal: 0, autoRepaid: 0, autoRepaidTotal: 0, bonusGranted: 0, taxUsers: 0, taxTotal: 0 });
+  const finalData = new Map(users.map((u) => [u.id, u.data]));
+  const tally = (c) => {
+    if (c.interest > 0) { result.interestUsers++; result.interestTotal += c.interest; }
+    if (c.repaid) { result.autoRepaid++; result.autoRepaidTotal += c.repaid.amount; }
+    if (c.bonus) result.bonusGranted++;
+    if (c.tax > 0) { result.taxUsers++; result.taxTotal += c.tax; }
+  };
+  const merged = (data, c) => {
+    const next = { ...data };
+    if (c.coins !== null) next.coins = c.coins;
+    if (Object.keys(c.bankSet).length) next.bank = { ...djBank(data.bank), ...c.bankSet };
+    if (c.bonus) next.bonus500Granted = true;
+    return next;
+  };
+  for (const u of users) {
+    let data = u.data, updateTime = u.updateTime;
+    for (let attempt = 1; attempt <= 4; attempt++) {
+      const change = djApplyDailyUserUpdate(data, today, nowMs, prices);
+      if (!change) break;
+      try {
+        const writes = [djUserWrite(fs, u.id, updateTime, change)];
+        if (change.tax > 0) writes.push(fundDepositWrite(fs, change.tax));   // ゆう税は、ゆう基金にたまる
+        await fs.commit(writes);
+        finalData.set(u.id, merged(data, change));
+        tally(change);
+        break;
+      } catch (error) {
+        if (!isRetryableCommitError(error) || attempt === 4) { result.errors.push(`user ${u.id}: ${String(error?.message || error).slice(0, 120)}`); break; }
+        const fresh = await fs.getRaw(`users/${u.id}`);
+        if (!fresh) { finalData.delete(u.id); break; }
+        data = decodeFields(fresh.fields); updateTime = fresh.updateTime; finalData.set(u.id, data);
+      }
+    }
+  }
+
+  /* 5. 総資産ランキング（ここまでの最新の値。全員が対象） */
+  const entries = [...finalData.entries()].filter(([, d]) => typeof d.coins === "number").map(([name, d]) => ({ name, ...djAssets(d, prices) }));
+  const rows = djBuildRanking(entries);
+  await fs.commit([{
+    update: { name: fs.docName("rankings/assets"), fields: encodeFields({ date: today, complete: result.errors.length === 0, prices, users: rows, userCount: rows.length, updatedBy: "worker" }) },
+    updateTransforms: [{ fieldPath: "updatedAt", setToServerValue: "REQUEST_TIME" }, { fieldPath: "liveUpdatedAt", setToServerValue: "REQUEST_TIME" }]
+  }]);
+  result.rankingUsers = rows.length;
+
+  /* 経済の毎日の記録（1日1点。失敗しても、今日の処理は止めない） */
+  try {
+    const histRaw = await fs.getRaw("economyStats/history");
+    const hist = histRaw ? decodeFields(histRaw.fields) : {};
+    const points = (Array.isArray(hist.points) ? hist.points : []).filter((p) => p && p.date !== today);
+    points.push({ date: today, ...economySummary(rows), interestUsers: result.interestUsers, interestTotal: result.interestTotal, autoRepaidTotal: result.autoRepaidTotal, bonusGranted: result.bonusGranted, taxUsers: result.taxUsers, taxTotal: result.taxTotal });
+    await fs.commit([{ update: { name: fs.docName("economyStats/history"), fields: encodeFields({ points: points.slice(-DJ_HISTORY_POINTS), updatedBy: "worker" }) }, updateMask: { fieldPaths: ["points", "updatedBy"] }, updateTransforms: [{ fieldPath: "updatedAt", setToServerValue: "REQUEST_TIME" }] }]);
+  } catch (error) {
+    result.errors.push(`economyStats: ${String(error?.message || error).slice(0, 120)}`);
+  }
+  result.status = result.errors.length ? "error" : "ok";
+  console.log(JSON.stringify({ economyDaily: { ...result } }));
+  return result;
+}
+
+/* 総資産ランキングの1時間おきの更新（9:00〜16:59）。ランキングの書類が無ければ何もしない（最初の13:00の処理が作る） */
+export async function runEconomyRankingLive(deps, nowMs = Date.now()) {
+  const fs = deps.firestore;
+  const hour = Math.floor(((nowMs + KAKU_JST) % KAKU_DAY_MS) / 3600000);
+  if (hour < DJ_RANK_LIVE_FROM_HOUR || hour >= DJ_RANK_LIVE_TO_HOUR) return { status: "skipped", reason: "outside" };
+  const rankingRaw = await fs.getRaw("rankings/assets");
+  if (!rankingRaw) return { status: "skipped", reason: "no_ranking" };
+  const live = rankingRaw.fields?.liveUpdatedAt?.timestampValue;
+  if (live && nowMs - Date.parse(live) < DJ_RANK_LIVE_FRESH_MS) return { status: "skipped", reason: "fresh" };
+  const marketRaw = await fs.getRaw("market/current");
+  if (!marketRaw) return { status: "skipped", reason: "no_market" };
+  const prices = marketPricesOf(decodeFields(marketRaw.fields));
+  const users = await djReadUsers(fs);
+  const rows = djBuildRanking(users.map((u) => ({ name: u.id, ...djAssets(u.data, prices) })));
+  await fs.commit([{
+    update: { name: fs.docName("rankings/assets"), fields: { users: encodeValue(rows), userCount: encodeValue(rows.length) } },
+    updateMask: { fieldPaths: ["users", "userCount"] },
+    updateTransforms: [{ fieldPath: "liveUpdatedAt", setToServerValue: "REQUEST_TIME" }],
+    currentDocument: { updateTime: rankingRaw.updateTime }
+  }]);
+  console.log(JSON.stringify({ economyRankingLive: { users: rows.length } }));
+  return { status: "ok", users: rows.length };
+}
+
+export async function runEconomyTick(env = {}, scheduledTime = Date.now(), deps = null) {
+  const minuteOfDay = Math.floor(((scheduledTime + KAKU_JST) % KAKU_DAY_MS) / KAKU_MIN);
+  const today = kakuDayId(scheduledTime);
+  const dailyDue = DJ_DAILY_CHECK_MINUTES.includes(minuteOfDay) && !djDailyDone.has(today);
+  const rankDue = minuteOfDay % 60 === 5 || minuteOfDay % 60 === 25;
+  if (!dailyDue && !rankDue) return { skipped: "outside" };
+  if (djDailyRunning) return { skipped: "running" };
+  djDailyRunning = true;
+  const d = deps || createDefaultDeps(env);
+  const out = {};
+  try {
+    if (dailyDue) {
+      try {
+        out.daily = await runEconomyDaily(d, env, scheduledTime);
+        if (out.daily.status === "ok" || out.daily.reason === "done") djDailyDone.add(today);
+      } catch (error) {
+        out.daily = { status: "error", error: String(error?.message || error).slice(0, 200) };
+        console.error("economy daily error", out.daily.error);
+      }
+      /* 管理者の画面で「見守りが何をしたか」が分かるように、行った結果を残す（済んでいた日・13:00 前は書かない） */
+      if (out.daily.status === "ok" || out.daily.status === "error") { try { await d.firestore.set("economyStats/dailyWatch", { date: today, result: out.daily.status === "ok" ? "worker_ok" : "worker_error", status: null, atMs: scheduledTime }); } catch { /* 記録できなくても続ける */ } }
+    }
+    if (rankDue) {
+      try { out.live = await runEconomyRankingLive(d, scheduledTime); } catch (error) { out.live = { status: "error" }; console.error("economy ranking live error", String(error?.message || error).slice(0, 200)); }
+    }
+  } finally {
+    djDailyRunning = false;
+  }
+  return out;
+}
+
+/* =========================================================
+   🏦 ゆう基金：スリで盗まれたコインと、ゆう税で集めたコインを、総資産の少ない人から順に配る
+   ・たまる：スリの被害（盗まれた額）と、毎日13:00のゆう税（取った額）が、economyStats/fund の balance にたまる
+     （どちらも、その人の users を書き換える commit と同じ commit に足すので、取られたのに基金に入らない・二重に入る、は起きない）。
+   ・配る：毎日 9:15（日本時間）に、たまっている分（balance）を、次のように配る。基金にある分を超えては配らない。余った分は次の日に回る。
+       対象：直近 3 日以内にログインした人（users.updatedAt）で、作って 3 日以上たったアカウントのうち、総資産（手持ち＋預金＋株−借入）が少ない下位半分（最低 1 人）。
+             持ちもの（景品・パーツ・マートの商品）は総資産に入れない（ランキングと同じ）。借入がある人は、いちばん貧しい扱いで受け取る（借入は減らさず、手持ちに入る）。
+       額：順位の低い人ほど多い（対象が K 人なら、最下位の重み K、その次 K−1、…、K 位が 1。同額は同じ順位・同じ額）。基金 × 重み ÷ 重みの合計。
+           1 人あたりは基金の 30% まで。基金が 10 コイン未満の日は配らない（次の日に回る）。1 コイン未満になる人には配らない（少ない人から順に配ることになる）。
+   ・書くもの：economyStats/fund（balance・date・status・plan・total・count）と、受け取る人の users（coins・fundGrant）。
+       配る前に「計画」（誰にいくら）を基金の書類に書いて、その分を balance から引いておく。配るのは計画の通り・1 人 1 日 1 回（users.fundGrant.date が今日なら配らない）なので、
+       途中で止まっても、次の分に続きから配れる（二重に配らない）。配れなかった分（アカウントが消えたなど）は、最後に balance に戻す。
+   ・読み取り：確かめる分に economyStats/fund 1 件。配る日だけ users 全件 1 回。書き込み：配る人ぶん（100 人ずつまとめて）＋ economyStats/fund 2〜3 回。
+========================================================= */
+const FUND_DOC = "economyStats/fund";
+const FUND_CHECK_MINUTES = [555, 556, 557, 560, 570, 600, 660, 720];   // 9:15（配る）と、取りこぼしたときのやり直し（日本時間の「0:00 からの分」）
+const FUND_MIN_POOL = 10, FUND_CAP_RATE = 0.3, FUND_ACTIVE_MS = 3 * 86400000, FUND_NEW_ACCOUNT_MS = 3 * 86400000, FUND_CHUNK = 100;
+
+/* たまる：users を書き換える commit に足す 1 件（balance を増やすだけ。書類が無ければ作る） */
+function fundDepositWrite(fs, amount) {
+  return { update: { name: fs.docName(FUND_DOC), fields: {} }, updateMask: { fieldPaths: [] }, updateTransforms: [{ fieldPath: "balance", increment: restInt(Math.max(0, Math.floor(amount))) }] };
+}
+
+/* 配る計画（純粋な関数）。rows＝[{ name, total }]（対象の人）。戻り値：[{ n: 名前, a: 額, r: 順位（1＝いちばん少ない）}]（額の合計は pool 以下） */
+export function fundPlan(rows, pool) {
+  pool = Math.max(0, Math.floor(Number(pool) || 0));
+  if (pool < FUND_MIN_POOL || !rows.length) return [];
+  const sorted = [...rows].sort((a, b) => (a.total - b.total) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  const k = Math.max(1, Math.floor(sorted.length / 2));
+  let first = 0;
+  const picked = sorted.map((row, i) => { if (i === 0 || row.total !== sorted[i - 1].total) first = i; return { name: row.name, idx: first }; }).filter((x) => x.idx < k);
+  const weight = (x) => k - x.idx;
+  const sum = picked.reduce((s, x) => s + weight(x), 0);
+  const cap = Math.floor(pool * FUND_CAP_RATE);
+  return picked.map((x) => ({ n: x.name, a: Math.min(cap, Math.floor((pool * weight(x)) / sum)), r: x.idx + 1 })).filter((e) => e.a >= 1);
+}
+
+/* 配る対象の人（直近 3 日以内にログイン・作って 3 日以上）と、その人の総資産 */
+function fundEligible(users, prices, nowMs) {
+  const rows = [];
+  for (const u of users) {
+    const d = u.data || {};
+    if (typeof d.coins !== "number" || typeof d.uid !== "string" || !d.uid || String(u.id).includes("/")) continue;
+    const seen = Date.parse(d.updatedAt);
+    if (!Number.isFinite(seen) || nowMs - seen > FUND_ACTIVE_MS) continue;
+    const created = Date.parse(d.createdAt);
+    if (Number.isFinite(created) && nowMs - created < FUND_NEW_ACCOUNT_MS) continue;
+    rows.push({ name: u.id, total: djAssets(d, prices).total });
+  }
+  return rows;
+}
+
+/* 1 人に配る書き込み（更新時刻の条件つき） */
+function fundPayWrite(fs, name, updateTime, coins, entry, day, of) {
+  return { update: { name: fs.docName(`users/${name}`), fields: { coins: restInt(coins + entry.a), fundGrant: encodeFields({ g: { date: day, amount: entry.a, rank: entry.r, of } }).g } }, updateMask: { fieldPaths: ["coins", "fundGrant"] }, currentDocument: { updateTime } };
+}
+
+/* 1 人に配る（まだ配っていなければ）。戻り値："paid" | "already" | "skip"（アカウントが無い・コインが無い）。ぶつかったら、読み直してやり直す */
+async function fundPayOne(fs, entry, day, of) {
+  for (let attempt = 1; attempt <= 4; attempt++) {
+    const raw = await fs.getRaw(`users/${entry.n}`);
+    if (!raw) return "skip";
+    const data = decodeFields(raw.fields);
+    if (data.fundGrant?.date === day) return "already";
+    if (typeof data.coins !== "number" || !Number.isSafeInteger(data.coins)) return "skip";
+    try { await fs.commit([fundPayWrite(fs, entry.n, raw.updateTime, data.coins, entry, day, of)]); return "paid"; }
+    catch (error) { if (!isRetryableCommitError(error)) throw error; }
+  }
+  throw new Error("fund pay busy");
+}
+
+/* 計画の通りに配る。known＝計画を作ったときに読んだ users（そのまま使えるものは、読み直さずにまとめて書く） */
+async function fundPayPlan(fs, plan, day, known) {
+  const of = plan.length;   // 画面に出す「何人に配ったか」
+  let paid = 0, paidTotal = 0, unpaidTotal = 0;
+  const single = async (entry) => {
+    const r = await fundPayOne(fs, entry, day, of);
+    if (r === "paid" || r === "already") { paid++; paidTotal += entry.a; } else unpaidTotal += entry.a;
+  };
+  for (let i = 0; i < plan.length; i += FUND_CHUNK) {
+    const chunk = plan.slice(i, i + FUND_CHUNK);
+    const batch = known ? chunk.filter((e) => known.has(e.n)) : [];
+    const rest = chunk.filter((e) => !batch.includes(e));
+    if (batch.length) {
+      try {
+        await fs.commit(batch.map((e) => { const u = known.get(e.n); return fundPayWrite(fs, e.n, u.updateTime, u.data.coins, e, day, of); }));
+        paid += batch.length; paidTotal += batch.reduce((s, e) => s + e.a, 0);
+      } catch (error) {
+        if (!isRetryableCommitError(error)) throw error;
+        rest.push(...batch);   // 途中で書き換えられた人がいた：1 人ずつ、読み直して配る
+      }
+    }
+    for (const entry of rest) await single(entry);
+  }
+  return { paid, paidTotal, unpaidTotal };
+}
+
+/* 今日の分を配る（計画を作る → 配る → 終わりの印）。途中まで進んでいれば続きから。戻り値：{ status: "done" | "skipped" | "busy", ... } */
+export async function runFundDistribute(deps, nowMs = Date.now(), { anyTime = false } = {}) {
+  const fs = deps.firestore;
+  const day = jstDateString(nowMs);
+  if (!anyTime && ((nowMs + KAKU_JST) % KAKU_DAY_MS) < FUND_CHECK_MINUTES[0] * KAKU_MIN) return { status: "skipped", reason: "before_time" };
+  let raw = await fs.getRaw(FUND_DOC);
+  let fund = raw ? decodeFields(raw.fields) : null;
+  if (fund && fund.date === day && fund.status === "done") return { status: "skipped", reason: "done" };
+  let plan, known = null;
+  if (fund && fund.date === day && fund.status === "paying" && Array.isArray(fund.plan)) {
+    plan = fund.plan;   // 途中で止まっていた：同じ計画の続きから
+  } else {
+    const pool = Math.max(0, Math.floor(Number(fund?.balance) || 0));
+    if (pool < FUND_MIN_POOL) return { status: "skipped", reason: "small_pool", pool };
+    const prices = marketPricesOf(await fs.get("market/current"));
+    const users = await fs.query("users", [], { select: ["uid", "coins", "bank", "stocks", "updatedAt", "createdAt"] });
+    plan = fundPlan(fundEligible(users, prices, nowMs), pool);
+    if (!plan.length) return { status: "skipped", reason: "no_one", pool };
+    const total = plan.reduce((s, e) => s + e.a, 0);
+    try {
+      /* 計画を書き、配る分を balance から引く（ほかの人が同時に balance を増やしても、増やした分は消えない。同時に別の計画を作らないよう、更新時刻の条件つき） */
+      await fs.commit([{
+        update: { name: fs.docName(FUND_DOC), fields: encodeFields({ date: day, status: "paying", plan, total, count: plan.length }) },
+        updateMask: { fieldPaths: ["date", "status", "plan", "total", "count"] },
+        updateTransforms: [{ fieldPath: "balance", increment: restInt(-total) }],
+        currentDocument: { updateTime: raw.updateTime }
+      }]);
+    } catch (error) {
+      if (!isRetryableCommitError(error)) throw error;
+      return { status: "busy" };   // 次の分に、もう一度
+    }
+    known = new Map(users.map((u) => [u.id, u]));
+  }
+  const r = await fundPayPlan(fs, plan, day, known);
+  /* 終わりの印。配れなかった分（アカウントが消えたなど）は、balance に戻す */
+  await fs.commit([{
+    update: { name: fs.docName(FUND_DOC), fields: encodeFields({ status: "done", paid: r.paidTotal, count: r.paid }) },
+    updateMask: { fieldPaths: ["status", "paid", "count"] },
+    updateTransforms: r.unpaidTotal > 0 ? [{ fieldPath: "balance", increment: restInt(r.unpaidTotal) }] : []
+  }]);
+  console.log(JSON.stringify({ fundDistribute: { day, count: r.paid, total: r.paidTotal, unpaid: r.unpaidTotal } }));
+  return { status: "done", count: r.paid, total: r.paidTotal, unpaid: r.unpaidTotal };
+}
+
+const fundDoneDays = new Set();
+export function resetFundForTest() { fundDoneDays.clear(); fundInfoCache = null; }
+export async function runFundTick(env = {}, scheduledTime = Date.now(), deps = null) {
+  const minuteOfDay = Math.floor(((scheduledTime + KAKU_JST) % KAKU_DAY_MS) / KAKU_MIN);
+  if (!FUND_CHECK_MINUTES.includes(minuteOfDay)) return { skipped: "outside" };
+  const day = jstDateString(scheduledTime);
+  if (fundDoneDays.has(day)) return { skipped: "done" };
+  const d = deps || createDefaultDeps(env);
+  const out = await runFundDistribute(d, scheduledTime);
+  if (out.status === "done" || out.reason === "done" || out.reason === "small_pool" || out.reason === "no_one") fundDoneDays.add(day);
+  return out;
+}
+
+/* ゆう基金ができる前（FUND_START_DAY より前の日）に集めた分を、1 回だけ基金に足す
+   ・ゆう税：経済の毎日の記録（economyStats/history の points）に残っている、その日の合計（taxTotal）。
+   ・スリ：一人ひとりの「いちばん最近の 1 回」（users.theft.last）だけ（それより前の回は記録が無いので足せない）。追い払った回は 0。
+   ・基金ができた日（FUND_START_DAY）の分は、基金ができる前か後か区別できないので足さない（二重に入れない）。
+   ・足したら、基金の書類に backfill（内訳）を残す。backfill があれば、もう足さない（更新時刻の条件つきの書き込み）。 */
+export const FUND_START_DAY = "2026-11-04";
+const FUND_BACKFILL_UNTIL = "2026-11-05";   // 自動で足すのは、この日まで（10 分おきに確かめる）
+export async function fundBackfill(deps, { apply = false } = {}) {
+  const fs = deps.firestore;
+  const raw = await fs.getRaw(FUND_DOC);
+  const fund = raw ? decodeFields(raw.fields) : null;
+  if (fund?.backfill) return { status: "already", ...fund.backfill };
+  const hist = await fs.get("economyStats/history");
+  const points = Array.isArray(hist?.points) ? hist.points : [];
+  const taxDays = points.filter((p) => p && typeof p.date === "string" && p.date < FUND_START_DAY && Number(p.taxTotal) > 0);
+  const tax = taxDays.reduce((s, p) => s + Math.max(0, Math.floor(Number(p.taxTotal) || 0)), 0);
+  const users = await fs.query("users", [], { select: ["theft"] });
+  let theft = 0, theftUsers = 0;
+  for (const u of users) {
+    const last = u.data?.theft?.last;
+    if (!last || last.repelled === true || typeof last.date !== "string" || last.date >= FUND_START_DAY) continue;
+    const lost = Math.max(0, Math.floor(Number(last.lost) || 0));
+    if (lost > 0) { theft += lost; theftUsers++; }
+  }
+  const summary = { tax, taxDays: taxDays.length, theft, theftUsers, total: tax + theft };
+  if (!apply) return { status: "preview", ...summary };
+  try {
+    await fs.commit([{
+      update: { name: fs.docName(FUND_DOC), fields: encodeFields({ backfill: { ...summary, atMs: deps.now() } }) },
+      updateMask: { fieldPaths: ["backfill"] },
+      updateTransforms: summary.total > 0 ? [{ fieldPath: "balance", increment: restInt(summary.total) }] : [],
+      currentDocument: raw ? { updateTime: raw.updateTime } : { exists: false }
+    }]);
+  } catch (error) {
+    if (!isRetryableCommitError(error)) throw error;
+    return { status: "busy" };   // 同時に基金が書き換えられた：もう一度
+  }
+  fundInfoCache = null;
+  console.log(JSON.stringify({ fundBackfill: summary }));
+  return { status: "done", ...summary };
+}
+let fundBackfillDone = false;
+export function resetFundBackfillForTest() { fundBackfillDone = false; }
+export async function runFundBackfillTick(env = {}, scheduledTime = Date.now(), deps = null) {
+  if (fundBackfillDone) return { skipped: "done" };
+  const day = jstDateString(scheduledTime);
+  if (day < FUND_START_DAY || day > FUND_BACKFILL_UNTIL) return { skipped: "outside" };
+  const minuteOfDay = Math.floor(((scheduledTime + KAKU_JST) % KAKU_DAY_MS) / KAKU_MIN);
+  if (minuteOfDay % 10 !== 3) return { skipped: "outside" };
+  const d = deps || createDefaultDeps(env);
+  const r = await fundBackfill({ ...d, now: () => scheduledTime }, { apply: true });
+  if (r.status === "done" || r.status === "already") fundBackfillDone = true;
+  return r;
+}
+async function adminFundBackfill(deps, callerUid, body) {
+  const apply = body?.apply === true;
+  const r = await fundBackfill(deps, { apply });
+  if (apply) await writeAuditLog(deps, { type: "fundBackfill", byUid: callerUid, status: r.status, total: r.total || 0 });
+  return { ok: true, ...r };
+}
+
+/* 管理者：いますぐ 1 回配る（配り方は 9:15 と同じ。その日にもう配っていれば配らない＝1 日 1 回）。操作の記録を残す */
+async function adminFundDistribute(deps, callerUid) {
+  const r = await runFundDistribute(deps, deps.now(), { anyTime: true });
+  fundInfoCache = null;
+  await writeAuditLog(deps, { type: "fundDistribute", byUid: callerUid, status: r.status, reason: r.reason || null, count: r.count || 0, total: r.total || 0 });
+  return { ok: true, ...r };
+}
+
+/* 画面用：基金の残り・前回の結果・自分が前回もらった額（本人の users には fundGrant が入る）。基金の書類は 30 秒だけメモリに置く（読み取りを減らす） */
+let fundInfoCache = null;
+async function fundInfo(deps, uid, name) {
+  const now = deps.now();
+  if (!fundInfoCache || now - fundInfoCache.at > 30000) fundInfoCache = { at: now, doc: await deps.firestore.get(FUND_DOC) };
+  const f = fundInfoCache.doc;
+  const day = jstDateString(now);
+  const last = f && f.date && f.status === "done" ? { date: f.date, count: Math.max(0, Math.floor(Number(f.count) || 0)), total: Math.max(0, Math.floor(Number(f.paid) || 0)) } : null;
+  return { ok: true, balance: Math.max(0, Math.floor(Number(f?.balance) || 0)), last, today: day };
 }
 
 /* =========================================================
@@ -7283,7 +10198,7 @@ function createAuthAdminClient({ base, projectId, getAccessToken, fetchImpl }) {
 
 /* ----- FCM HTTP v1 ----- */
 
-async function sendFcmMessage({ base, projectId, getAccessToken, fetchImpl }, token, data) {
+export async function sendFcmMessage({ base, projectId, getAccessToken, fetchImpl }, token, data) {
   const accessToken = await getAccessToken();
   const response = await fetchImpl(`${base}/projects/${projectId}/messages:send`, {
     method: "POST",
@@ -7292,7 +10207,12 @@ async function sendFcmMessage({ base, projectId, getAccessToken, fetchImpl }, to
       message: {
         token,
         data,
-        webpush: { headers: { Urgency: "high", TTL: String(NOTIFICATION_TTL_SECONDS) } }
+        webpush: { headers: { Urgency: "high", TTL: String(NOTIFICATION_TTL_SECONDS) } },
+        /* iPhone アプリ（APNs）用：画面に出る通知にする。Web の通知（上の webpush）には影響しない（この指定は、iPhone アプリの端末にだけ効く） */
+        apns: {
+          headers: { "apns-priority": "10", "apns-push-type": "alert", "apns-expiration": String(Math.floor(Date.now() / 1000) + NOTIFICATION_TTL_SECONDS) },
+          payload: { aps: { alert: { title: String(data?.title || "ゆうChat").slice(0, 100), body: String(data?.body || "新しい通知があります。").slice(0, 200) }, sound: "default", ...(data?.tag ? { "thread-id": String(data.tag).slice(0, 64) } : {}) } }
+        }
       }
     })
   });

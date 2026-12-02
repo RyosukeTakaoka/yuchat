@@ -64,6 +64,7 @@ function fakeFs(initial = {}) {
 const ADMIN = "adminUid";
 const T = Date.UTC(2026, 9, 23, 5, 30, 0);          // 2026-10-23（金）14:30 JST（最初の抽選）
 const MIN = 60000, WEEK = 7 * 86400000;
+const SHIFT = Date.UTC(2026, 9, 27, 3, 10, 0);       // 2026-10-27（火）12:10 JST（10/30 の回の抽選を前倒し）
 const rngOf = (seed) => { let s = seed >>> 0 || 1; return () => { s ^= s << 13; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; }; };
 function setup({ now = T - 3 * 3600000, users, extra = {}, random = rngOf(7) } = {}) {
   resetLotteryCacheForTest();
@@ -81,8 +82,8 @@ const coins = (fs, n) => Number(fs.docs.get(`users/${n}`).fields.coins.integerVa
 test("抽選日時：次の金曜 14:30（JST）。ちょうどの時刻は次の回。回IDは抽選日", () => {
   assert.equal(lotteryNextDrawMs(Date.UTC(2026, 9, 19, 1, 0, 0)), T, "月曜 → 今週金曜");
   assert.equal(lotteryNextDrawMs(T - 1), T);
-  assert.equal(lotteryNextDrawMs(T), T + WEEK, "抽選の瞬間から次の回");
-  assert.equal(lotteryNextDrawMs(T + 30 * MIN), T + WEEK, "抽選後は来週");
+  assert.equal(lotteryNextDrawMs(T), SHIFT, "抽選の瞬間から次の回（10/30 の回は火曜 12:10 に前倒し）");
+  assert.equal(lotteryNextDrawMs(T + 30 * MIN), SHIFT, "抽選後は次の回");
   assert.equal(lotteryRoundId(T), "2026-10-23");
   assert.equal(new Date(T + 9 * 3600000).getUTCHours(), 14);
   assert.equal(new Date(T + 9 * 3600000).getUTCMinutes(), 30);
@@ -503,6 +504,16 @@ test("cron の間引き：時刻の前・10分後以降の途中の分は動か�
   assert.equal((await runLotteryTick({}, T + 6 * MIN, deps)).skipped, "done");
 });
 
+test("1枚も売れていない回は、売り場の書類があっても、抽選も結果発表（お知らせ・通知）もしない", async () => {
+  const { fs, deps } = setup();
+  fs.docs.set("lotteryRounds/2026-10-23", { fields: encF({ soldBits: "0".repeat(1500) }), updateTime: "t999" });
+  const before = fs.docs.size;
+  const r = await lotteryRunDraw(deps, T);
+  assert.equal(r.status, "no_sales");
+  assert.equal(fs.docs.size, before, "お知らせも、結果の書類も作らない");
+  assert.equal(fs.plain("lotteryRounds/2026-10-23").status, undefined);
+});
+
 test("売上ゼロの回は何も作らない（ドキュメントもお知らせも作らない）", async () => {
   const { fs, deps } = setup();
   const before = fs.docs.size;
@@ -703,4 +714,70 @@ test("管理者だけは、準備中でも次の回の名前・賞金・番号�
   const after = await handleYuslotAction(deps, "uT", { action: "lotteryStatus", username: "たろう" });
   assert.equal(after.last.numbers.filter((n) => n.tier === "3等").length, 10);
   assert.equal(after.last.numbers.filter((n) => n.tier === "4等").length, 0, "4等以下は1つずつは出さない");
+});
+
+test("抽選の前倒し：10/30 の回は 10/27（火）12:10 に抽選。id・販売開始（月曜 8:00）・締切（5分前）が正しい。時刻をすぎたら、次の回は 11/06 の金曜 14:30", () => {
+  const mon = Date.UTC(2026, 9, 26, 1, 0, 0), tue = Date.UTC(2026, 9, 27, 2, 48, 0);   // 月曜 10:00／火曜 11:48
+  assert.equal(lotteryNextDrawMs(mon), SHIFT); assert.equal(lotteryNextDrawMs(tue), SHIFT); assert.equal(lotteryNextDrawMs(SHIFT - 1), SHIFT);
+  assert.equal(lotteryNextDrawMs(SHIFT), T + 2 * WEEK, "12:10 ちょうどから次の回（11/06 の金曜 14:30）");
+  assert.equal(lotteryNextDrawMs(T + 8 * 86400000), T + 2 * WEEK);
+  for (const at of [SHIFT, T + WEEK]) {   // 実際の時刻でも、ふだんの金曜 14:30 の時刻でも、同じ回
+    const ev = lotteryEventFor(at);
+    assert.equal(ev.id, "2026-10-30"); assert.equal(ev.drawMs, SHIFT); assert.equal(ev.closeMs, SHIFT - 5 * MIN);
+    assert.equal(ev.saleStartMs, Date.UTC(2026, 9, 25, 23, 0, 0), "販売は月曜 8:00 のまま");
+  }
+  assert.equal(lotteryRoundId(SHIFT), "2026-10-30");
+  assert.equal(lotteryEventFor(T + 2 * WEEK).id, "2026-11-06"); assert.equal(lotteryEventFor(T + 2 * WEEK).drawMs, T + 2 * WEEK);
+  assert.equal(lotteryEventFor(T).drawMs, T, "前の回はそのまま");
+});
+
+test("抽選の前倒し：cron は 12:10 から 10/30 の回を抽選する（金曜 14:30 ではなく）。そのあと金曜には、もう抽選しない", async () => {
+  const { deps, buy, state, fs } = setup({ now: Date.UTC(2026, 9, 27, 2, 0, 0) });   // 火曜 11:00
+  const b0 = await buy("uT", "たろう", 3, "random"); assert.equal(b0.ok, true, JSON.stringify(b0));
+  assert.equal((await runLotteryTick({}, SHIFT - MIN, deps)).skipped, "outside", "12:10 の前は動かない");
+  state.now = SHIFT - 6 * MIN; const b1 = await buy("uH", "はなこ", 1, "random"); assert.equal(b1.ok, true, JSON.stringify(b1));
+  state.now = SHIFT - 2 * MIN; const b2 = await buy("uH", "はなこ", 1, "random"); assert.equal(b2.error, "sales_closed", JSON.stringify(b2));
+  state.now = SHIFT;
+  const r = await runLotteryTick({}, SHIFT, deps);
+  assert.equal(r.status, "drawn"); assert.ok(fs.docs.has("lotteryRounds/2026-10-30"));
+  assert.equal((await runLotteryTick({}, SHIFT + MIN, deps)).skipped, "done");
+  assert.equal((await runLotteryTick({}, T + WEEK, deps)).skipped, "outside", "金曜 14:30 には、もう何もしない（前の回の24時間をすぎている）");
+});
+
+test("抽選：買ったときの名前の書類が無くても（名前を変えた など）、uid から今の書類を探して賞金を払う", async () => {
+  const { fs, deps, state } = setup({ random: rngOf(5), users: { "あたらしい名前": { uid: "uR", name: "あたらしい名前", coins: 100 } } });
+  const all = Array.from({ length: 1500 }, (_, i) => i);
+  fs.put("lotteryRounds/2026-10-23", encF({ round: "2026-10-23", name: "x", tickets: 1500, sales: 15000, soldBits: "1".repeat(1500) }));
+  fs.put("lotteryEntries/2026-10-23_uR", encF({ uid: "uR", name: "ふるい名前", round: "2026-10-23", numbers: all }));
+  state.now = T;
+  const r = await lotteryRunDraw(deps, T);
+  assert.equal(r.status, "drawn");
+  assert.ok(r.paid > 0, "全部買った人に、全部の賞金が入る");
+  assert.equal(coins(fs, "あたらしい名前"), 100 + r.paid, "今の書類に払う");
+  assert.equal(fs.plain("lotteryRounds/2026-10-23").winners.every((w) => w.name === "あたらしい名前"), true);
+});
+
+test("管理者：宝くじの払われなかった賞金を調べて払う（調べるだけ→払う。二重に払わない。管理者だけ）", async () => {
+  const { fs, deps, state } = setup({ random: rngOf(5), users: { "A": { uid: "uA", name: "A", coins: 100 }, "B": { uid: "uB", name: "B", coins: 100 } } });
+  fs.put("lotteryRounds/2026-10-23", encF({ round: "2026-10-23", name: "x", tickets: 1500, sales: 15000, soldBits: "1".repeat(1500) }));
+  fs.put("lotteryEntries/2026-10-23_uA", encF({ uid: "uA", name: "A", round: "2026-10-23", numbers: Array.from({ length: 750 }, (_, i) => i) }));
+  fs.put("lotteryEntries/2026-10-23_uB", encF({ uid: "uB", name: "B", round: "2026-10-23", numbers: Array.from({ length: 750 }, (_, i) => i + 750) }));
+  state.now = T;
+  const d = await lotteryRunDraw(deps, T);
+  assert.equal(d.status, "drawn");
+  const before = { A: coins(fs, "A"), B: coins(fs, "B") };
+  // 払われなかったことにする：結果から A の当選を消す
+  const doc = fs.plain("lotteryRounds/2026-10-23");
+  const aWins = doc.winners.filter((w) => w.uid === "uA");
+  assert.ok(aWins.length > 0);
+  const amountA = aWins.reduce((s, w) => s + w.amount, 0);
+  fs.put("lotteryRounds/2026-10-23", encF({ ...doc, winners: doc.winners.filter((w) => w.uid !== "uA") }));
+  const dd = { ...deps, adminUid: ADMIN };
+  assert.equal((await handleAdminAction(dd, "someone", { action: "lotteryRepay", round: "2026-10-23" })).error, "not_admin");
+  const dry = await handleAdminAction(dd, ADMIN, { action: "lotteryRepay", round: "2026-10-23" });
+  assert.equal(dry.applied, false); assert.equal(dry.total, amountA); assert.equal(coins(fs, "A"), before.A, "調べるだけでは払わない");
+  const go = await handleAdminAction(dd, ADMIN, { action: "lotteryRepay", round: "2026-10-23", apply: true });
+  assert.equal(go.applied, true); assert.equal(coins(fs, "A"), before.A + amountA); assert.equal(coins(fs, "B"), before.B, "払われていた人は変わらない");
+  const again = await handleAdminAction(dd, ADMIN, { action: "lotteryRepay", round: "2026-10-23", apply: true });
+  assert.equal(again.missing, 0); assert.equal(coins(fs, "A"), before.A + amountA, "二重に払わない");
 });

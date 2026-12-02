@@ -101,7 +101,7 @@ const r4 = (x) => Math.round(x * 10000) / 10000;
 export function keshiPhysView(st) {
   const clamp = (x, lo, hi) => (x < lo ? lo : x > hi ? hi : x);
   const w = Math.max(st.m, 50) / 50, sl = clamp((Math.max(st.s, 50) - 50) / 60, 0, 1), bo = Math.max(st.b, 50);
-  return { m: r4(w * w), a: 9, e: r4(clamp(0.45 + (bo - 50) / 60, 0.3, 0.85)), r: r4(0.7 * (1 + (st.z - 50) / 300)), k: r4(1 + 0.2 * sl) };
+  return { m: r4(w * Math.sqrt(Math.sqrt(w))), a: 9, e: r4(clamp(0.45 + (bo - 50) / 100, 0.4, 0.7)), r: r4(0.7 * (1 + (st.z - 50) / 300)), k: r4(1 + 0.1 * sl) };
 }
 export const keshiLaunchSpeedView = (P, power) => 12.5 * power * (P.k || 1);
 
@@ -120,4 +120,27 @@ export function keshiPunchView(table, eq) {
   const atk0 = punchMove(P0, P0), atk = punchMove(P, P0), def0 = punchMove(P0, P0), def = punchMove(P0, P);
   const round = (x) => Math.round(Math.min(9.9, x) * 10) / 10;
   return { atk: round(atk / Math.max(0.05, atk0)), def: round(def0 / Math.max(0.05, def)) };
+}
+
+/* 🍣 パーツを探す（ベルトコンベア）：流れるパーツを、端末の中で決める。サーバー（notify-worker/worker.js の keshiBeltItem）と同じ計算。
+   ・seed：ベルトを開くときにサーバーが渡す端末ごとの種。pool：{ N, R, SR, UR, LR }（それぞれ、パーツの一覧）、rates：{ LR, UR, SR, R }
+   ・同じ答えになることは、notify-worker/test/keshi.test.mjs が確かめる */
+function beltHash01(k, seed, n) {
+  let h = (Math.imul(k | 0, 2654435761) ^ Math.imul(((seed | 0) + n) | 0, 40503)) >>> 0;
+  h = Math.imul(h ^ (h >>> 16), 2246822507) >>> 0;
+  h = Math.imul(h ^ (h >>> 13), 3266489909) >>> 0;
+  h = (h ^ (h >>> 16)) >>> 0;
+  return h / 4294967296;
+}
+export function keshiBeltItemView(pool, rates, tickMs, seed, tick, mutRates, mutDefs, priceCap = Infinity) {
+  const r = beltHash01(tick, seed, 1);
+  const { LR, UR, SR, R } = rates;
+  const rarity = r < LR ? "LR" : r < LR + UR ? "UR" : r < LR + UR + SR ? "SR" : r < LR + UR + SR + R ? "R" : "N";
+  const list = pool[rarity];
+  const p = list[Math.min(list.length - 1, Math.floor(beltHash01(tick, seed, 2) * list.length))];
+  const mr = beltHash01(tick, seed, 3);
+  const mut = mutRates ? (mr < mutRates.r ? "r" : mr < mutRates.r + mutRates.d ? "d" : mr < mutRates.r + mutRates.d + mutRates.g ? "g" : "") : "";
+  if (!mut) return { tick, startMs: tick * tickMs, rarity, mut, ...p };
+  const D = mutDefs[mut], up = (v) => (v > 0 ? Math.round(v * D.stat) : v);   // ミューテーション：増える点数と値段が大きくなる（サーバーの keshiPartOf と同じ計算）
+  return { tick, startMs: tick * tickMs, rarity, mut, ...p, id: `${p.id}@${mut}`, name: `${D.name}${p.name}`, price: Math.min(priceCap, p.price * D.price), m: up(p.m), s: up(p.s), b: up(p.b), z: up(p.z) };
 }

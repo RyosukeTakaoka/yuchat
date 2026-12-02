@@ -10,6 +10,7 @@ import {
   initializeApp
 } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-app.js";
 
+//#if WEB
 /* ゆうダービーのレース演出（決まった結果を見せるだけ。Firebase には触らない） */
 import {
   buildRaceShow,
@@ -20,10 +21,11 @@ import {
 
 /* ゆうダービーの自分の馬券に合わせた演出（見せるだけ。結果・払い戻しは決めない） */
 import { betTrack, describeMiss, myMoves, totalPayout } from "./derby-extra.js?v=20261026-yacht9";
-
+//#endif
 /* 🥷 スリと防犯グッズ（Worker と同じ表。見せるだけ・買うのは Worker） */
 import { THEFT_MIN_TOTAL, THEFT_GUARDS, THEFT_GUARD_SALE_START_MS, guardPriceOf, weekStartOf, nextWeekStartOf } from "./yuu-theft.js?v=20261026-yacht9";
 
+//#if WEB
 /* ゆうダービーの固定オッズ（derby-runner と同じ計算） */
 import {
   isFixedOddsRace,
@@ -36,23 +38,38 @@ import {
   generateFixedOddsRaceOrder,
   FIXED_PAYOUT_RULE
 } from "./derby-odds.js?v=20261013-fixed-odds";
+//#endif
 
-/* 🎡 ゆうワールド（ゆうスロなどのお店）。残高・抽選・公開・営業時間の判定はすべて Worker 任せ（Firebase には触らない） */
-import {
-  initYuWorld, openYuWorldView, stopYuWorldView
-} from "./yuworld.js?v=20261026-yuworld54";
-import { initYuMart, openYuMartView, stopYuMartView } from "./yumart.js?v=20261026-ltd10";
-import { renderYachtRoom } from "./yuyacht.js?v=20261026-yacht6";
-import { renderKeshiRoom } from "./yukeshi-room.js?v=20261026-ltd10";
-
-/* 💸 コインの送金（申請は本人・OK/却下は管理者）。中身の確定は Worker */
-import { transferInit, transferOpenUser, transferOpenAdmin, transferReset } from "./yutransfer.js?v=20261020-transfer1";
 /* 📨 友達に紹介（ヘッダーの赤いボタン。端末の共有画面でリンクを送る） */
-import { inviteInit } from "./yuinvite.js?v=20261021-invite1";
-/* 🌈 確変台の当選者（管理者だけ） */
-import { kakuWinnersInit, kakuWinnersOpen, kakuWinnersReset } from "./yukakuwinners.js?v=20261021-winners1";
-import { keshiEnrollInit, keshiEnrollOpen, keshiEnrollReset } from "./yukeshi-admin.js?v=20261026-ltd10";
-import { economyAdminInit, economyAdminOpen, economyAdminReset } from "./yueconomy-admin.js?v=20261024-econ2";
+import { inviteInit } from "./yuinvite.js?v=20261110-invite2";
+
+/* ⭐ ゆうChat サポーター（有料プラン）：目印・名前の色・吹き出しの色・チャットの背景を付ける小さい部品。設定の画面は、開くときに読み込む（yusupporter.js） */
+import { hasNgWord, NG_MESSAGE } from "./yungwords.js?v=20261111-ng2";
+/* iPhone アプリの中か（アプリでは、サポーター（有料）の案内を出さない。App Store の課金（IAP）がまだ無いため） */
+const IN_NATIVE_APP = document.documentElement.classList.contains("native-app");
+
+/* =========================================================
+   ボタンを押した瞬間の動き（サイトだけ。アプリでは出さない）
+   ・押した瞬間に、ボタンが少し小さくなって戻る（0.2秒）。大事なボタン（買う・始める・主なボタン）は、少し弾む
+   ・チャットの友達・グループの一覧、ゲームの盤のマス、大富豪のカード、動いている物は、動かさない
+   ・「動きを減らす」設定の端末では、動かさない。動きの途中でも、すぐ次の操作ができる（CSS の scale だけを動かし、クリックは止めない）
+========================================================= */
+(() => {
+  if (IN_NATIVE_APP) return;
+  let reduced = false;
+  try { reduced = matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (_) {}
+  if (reduced) return;
+  const SKIP = ".friend-item, .othello-cell, .shogi-cell, .daifugo-card, .bl-card, [data-no-press]";
+  const BIG = ".primary-button, .yw-btn, .yk2-go, .bl-yes";
+  document.addEventListener("pointerdown", (e) => {
+    const b = e.target && e.target.closest ? e.target.closest("button") : null;
+    if (!b || b.disabled || b.closest(SKIP)) return;
+    b.classList.remove("btn-pop", "btn-pop-big"); void b.offsetWidth;
+    b.classList.add(b.matches(BIG) ? "btn-pop-big" : "btn-pop");
+  }, { passive: true });
+  document.addEventListener("animationend", (e) => { if (e.animationName === "btn-pop" || e.animationName === "btn-pop-big") e.target.classList.remove("btn-pop", "btn-pop-big"); });
+})();
+import { setSupporterIndex, setMySupporter, getSupporter, isMeSupporter, buildSupporterMark, applyNameStyle, applyBubbleStyle, applyChatBackground, applyLayoutClass } from "./yusupporter-core.js?v=20261110-sup3";
 
 import {
   getFirestore, initializeFirestore, collection, addDoc, getDocs, getDoc, doc, setDoc,
@@ -64,14 +81,14 @@ import {
 import { Timestamp } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore.js";
 
 import {
-  getMessaging, getToken, onMessage, isSupported, deleteToken
-} from "https://www.gstatic.com/firebasejs/12.19.0/firebase-messaging.js";
-
-import {
   getAuth, GoogleAuthProvider, signInWithPopup, signInAnonymously,
   onAuthStateChanged, signOut,
   signInWithEmailAndPassword, linkWithCredential, EmailAuthProvider, deleteUser
 } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-auth.js";
+//#if WEB
+//#else
+//@ import { initializeAuth, indexedDBLocalPersistence, browserLocalPersistence } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-auth.js";
+//#endif
 
 /* =========================================================
    Firebase設定
@@ -96,8 +113,19 @@ const NOTIFY_ENDPOINT = "https://yuuchat-notify.yuchin08092010.workers.dev/notif
 const firebaseApp = initializeApp(firebaseConfig);
 /* 端末や回線によって Firestore の通常の接続（WebChannel）が通らず、読み書きが返事待ちのまま止まることがある。
    通らないときだけ、自動で別の方式（ロングポーリング）に切り替える */
+//#if WEB
 const db = initializeFirestore(firebaseApp, { experimentalAutoDetectLongPolling: true });
+//#else
+//@ /* iPhone アプリ（WKWebView）では、自動で選ぶと最初の接続に時間がかかり、名前の確認などが時間切れになることがある。最初からロングポーリングを使う */
+//@ const db = initializeFirestore(firebaseApp, { experimentalForceLongPolling: true });
+//#endif
+/* iPhone アプリ（capacitor:// の画面）では、getAuth が Google ログイン用の部品をネットから読み込もうとして、ログインの確認が終わらない（「読み込み中」で止まる）。
+   アプリでは initializeAuth で、保存場所だけを指定して使う（Google ログインはアプリに入れていない） */
+//#if WEB
 const auth = getAuth(firebaseApp);
+//#else
+//@ const auth = initializeAuth(firebaseApp, { persistence: [indexedDBLocalPersistence, browserLocalPersistence] });
+//#endif
 
 /* =========================================================
    アプリ状態
@@ -141,9 +169,11 @@ let unsubscribeGameInvites = null;
 let pendingGameInvites = [];
 let gameInvitesInitialized = false;
 
-/* ゆうダービー関連の状態 */
+/* 自分のコイン（残高の購読） */
 let myCoins = 0;
 let unsubscribeMyCoins = null;
+//#if WEB
+/* ゆうダービー関連の状態 */
 let unsubscribeLiveRace = null;
 let unsubscribeWinBets = null;
 let unsubscribeMyBetHistory = null;
@@ -153,6 +183,7 @@ let liveRaceResult = null;
 /* 手動レース（derbyManualRaces）：raceId → 予定。管理者が作ったものを全員が読む */
 let manualRaces = new Map();
 let unsubscribeManualRaces = null;
+//#endif
 /* 📢 お知らせ（announcements）：一覧は「お知らせ」タブを開いている間だけ購読する。
    未読は users/{名前}.lastAnnouncementReadAt（購読中の自分のユーザーデータ）と、お知らせの createdAt を比べて判定する */
 let announcements = [];
@@ -237,16 +268,23 @@ const imagePreviewStatus = document.getElementById("imagePreviewStatus");
 const imagePreviewClear = document.getElementById("imagePreviewClear");
 
 const chatView = document.getElementById("chatView");
+//#if WEB
 const derbyView = document.getElementById("derbyView");
+//#endif
 const gamesView = document.getElementById("gamesView");
 const mypageView = document.getElementById("mypageView");
+const playView = document.getElementById("playView");
 const announcementsView = document.getElementById("announcementsView");
 const userManageView = document.getElementById("userManageView");
 const economyView = document.getElementById("economyView");
 const economyContent = document.getElementById("economyContent");
 const yuworldView = document.getElementById("yuworldView");
 const martView = document.getElementById("martView");
+const yurealView = document.getElementById("yurealView");
+const yurealTabButton = document.getElementById("yurealTabButton");
+let yurealAllowed = false, yurealLoadedFor = null;   // 📸 YuReal を見せてよいか（Worker が決める）
 
+//#if WEB
 const derbyCountdown = document.getElementById("derbyCountdown");
 const raceTrack = document.getElementById("raceTrack");
 const raceInfo = document.getElementById("raceInfo");
@@ -258,6 +296,7 @@ const betHorsesSelection = document.getElementById("betHorsesSelection");
 const betAmount = document.getElementById("betAmount");
 const betButton = document.getElementById("betButton");
 const horseList = document.getElementById("horseList");
+//#endif
 
 const gameRoomsEl = document.getElementById("gameRooms");
 const gameAreaEl = document.getElementById("gameArea");
@@ -394,6 +433,7 @@ function validateUsername(name) {
     return "使用できない文字が含まれています。（ひらがな・カタカナ・漢字・英数字・スペース・「_」「-」が使えます）";
   }
   if (/^__.*__$/.test(name)) return "先頭と末尾が「__」の名前は使えません。";
+  if (hasNgWord(name)) return NG_MESSAGE;
   return "";
 }
 
@@ -668,18 +708,22 @@ recoverBackButton?.addEventListener("click", async () => {
 ========================================================= */
 
 /* 自分のユーザー名を探す：①この端末で最後に使った名前 ②uid が一致するユーザー */
+/* ここで自分のユーザー情報を読めた＝Firestore がログイン情報を受け取っている。startApp で同じ確認をもう一度しないための印 */
+let firestoreAuthVerifiedUid = null;
+
 async function findOwnUserProfile(user) {
   const savedName = localStorage.getItem("yuuchat_username");
 
   if (savedName) {
     const snapshot = await getDoc(doc(db, "users", savedName));
     if (snapshot.exists() && snapshot.data().uid === user.uid) {
+      firestoreAuthVerifiedUid = user.uid;
       return { name: savedName, data: snapshot.data() };
     }
   }
 
   const result = await getDocs(query(collection(db, "users"), where("uid", "==", user.uid), limit(1)));
-  if (!result.empty) return { name: result.docs[0].id, data: result.docs[0].data() };
+  if (!result.empty) { firestoreAuthVerifiedUid = user.uid; return { name: result.docs[0].id, data: result.docs[0].data() }; }
   return null;
 }
 
@@ -713,17 +757,7 @@ async function resolveAuthState(user) {
       return;
     }
 
-    /* Googleの表示名がまだ誰にも使われていなければ、今まで通りその名前で始める */
-    const suggestedName = (user.displayName || "").trim();
-    if (suggestedName && !validateUsername(suggestedName)) {
-      const snapshot = await getDoc(doc(db, "users", suggestedName));
-      if (seq !== authResolveSeq) return;
-      if (!snapshot.exists()) {
-        await enterAppAs(suggestedName, null, seq);
-        return;
-      }
-    }
-
+    /* 新しく始める人は、名前の画面で招待コードを入れてもらう（Googleの表示名で自動では始めない） */
     showNameScreen(nameScreenOrigin);
   } catch (error) {
     if (seq !== authResolveSeq) return;
@@ -733,6 +767,8 @@ async function resolveAuthState(user) {
 }
 
 function handleSignedOut() {
+  document.getElementById("termsOverlay")?.remove(); termsAsked = false;   // ログアウトしたら、規約の同意の画面も閉じる
+  supporterLoadSeq++; supporterLoadedAt = 0; supporterUnlockQueued = false; setMySupporter(null); setSupporterIndex({});
   authResolveSeq++;
   appSessionSeq++;
   currentUser = null;
@@ -771,10 +807,116 @@ authToLoginButton?.addEventListener("click", () => {
    名前画面
 ========================================================= */
 
+//#if WEB
+/* ⭐ サポーター：Worker（/supporter）を呼ぶ。index＝全員ぶんの目印の一覧／me＝自分の状態／setPrefs・records・request＝サポーターの操作 */
+async function callSupporterApi(action, payload = {}) {
+  if (!currentUser) throw Object.assign(new Error("not_logged_in"), { code: "not_logged_in" });
+  const token = await currentUser.getIdToken();
+  const res = await fetch(NOTIFY_ENDPOINT.replace(/\/notify$/, "/supporter"), { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ action, ...payload }) });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || json.ok === false) throw Object.assign(new Error(json.error || `http_${res.status}`), { code: json.error || `http_${res.status}` });
+  return json;
+}
+let supporterLoadSeq = 0, supporterLoadedAt = 0, supporterUnlockQueued = false;
+/* ログイン後と、チャットを開いたとき（10分に1回まで）：全員ぶんの目印の一覧と、自分の状態を読む（Worker が60秒だけメモリに置くので、読み取りはほとんど増えない） */
+async function loadSupporterData(force = false) {
+  if (!currentUser || (!force && Date.now() - supporterLoadedAt < 600000)) return;
+  const seq = ++supporterLoadSeq;
+  supporterLoadedAt = Date.now();
+  try {
+    const [index, me] = await Promise.all([callSupporterApi("index"), callSupporterApi("me")]);
+    if (seq !== supporterLoadSeq || !currentUser) return;
+    setSupporterIndex(index.byUid);
+    setMySupporter(me.supporter);
+    applyLayoutClass();
+    refreshSupporterLook();
+    /* サポーターになって、まだ演出を見ていない人には、ログインしたときに1回だけ流す（5秒の演出 → 特典の紹介 → さっそく見てみる／あとで見る） */
+    if (me.supporter && !me.supporter.unlockSeen && !supporterUnlockQueued) {
+      supporterUnlockQueued = true;
+      lazySupporter.load().then((m) => m.playSupporterUnlock()).catch((error) => { supporterUnlockQueued = false; lazyLoadFailed(error); });
+    }
+  } catch (error) {
+    supporterLoadedAt = 0;
+    console.warn("サポーターの情報を読み込めませんでした:", error);
+  }
+}
+/* 目印・色・背景を、いまの画面に反映する */
+function refreshSupporterLook() {
+  applyChatBackground(messagesElement);
+  renderSupporterCard();
+  renderFriends();
+  renderGroups();
+  if (selectedChat && chatPaging) renderPagedChat(chatPaging, "keep");
+}
+/* 名前の文字に、サポーターの色と目印を付ける（uid が一覧にある人だけ） */
+function decorateSupporterName(el, uid, size = 14) {
+  const entry = getSupporter(uid);
+  if (!el || !entry) return;
+  const text = el.textContent;
+  el.textContent = "";
+  const span = document.createElement("span");
+  span.textContent = text;
+  applyNameStyle(span, entry);
+  el.append(span, " ", buildSupporterMark(entry, size));
+}
+const lazySupporter = lazyModule("./yusupporter.js?v=20261111-ipad1", (m) => m.supporterUiInit({
+  api: callSupporterApi, esc: escapeHTML, onChange: refreshSupporterLook,
+  /* 通知をまだ決めていない人にだけ、特典の紹介のところで「通知をONにする」を出す（許可の画面を出せるのは、この画面を開いているときだけ） */
+  canAskNotify: () => typeof Notification !== "undefined" && Notification.permission === "default" && !isNotifyOptedIn() && !(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()),
+  askNotify: () => notificationButton?.click()
+}));
+function openSupporterScreen() {
+  lazySupporter.load().then((m) => m.openSupporterScreen()).catch((error) => lazyLoadFailed(error));
+}
+/* マイページの上のカード：サポーターでない人には「サポーターになろう」、サポーターの人には設定への入口 */
+function renderSupporterCard() {
+  const card = document.getElementById("supporterCard");
+  if (!card) return;
+  const me = isMeSupporter();
+  card.className = `supporter-card ${me ? "is-member" : ""}`;
+  card.hidden = !me && document.documentElement.classList.contains("native-app");   // iPhone アプリでは、購入（App Store の課金）がまだ無いので、案内は出さない
+  card.innerHTML = "";
+  const mark = buildSupporterMark({ e: 0 }, 44);
+  const text = document.createElement("div");
+  text.className = "supporter-card-text";
+  text.innerHTML = me ? `<b>ゆうChat サポーター</b><span>見た目の設定・マイ記録・要望はこちら</span>` : `<b>サポーターになろう</b><span>名前の色・チャットの背景・新機能の先行など。月額250円から。</span>`;
+  const go = document.createElement("button");
+  go.type = "button";
+  go.className = "supporter-card-go";
+  go.textContent = me ? "開く" : "くわしく見る";
+  go.addEventListener("click", openSupporterScreen);
+  card.append(mark, text, go);
+}
+
+//#else
+//@ let supporterLoadSeq = 0, supporterLoadedAt = 0, supporterUnlockQueued = false;
+//@ function loadSupporterData() {}
+//@ function refreshSupporterLook() {}
+//@ function decorateSupporterName() {}
+//@ function renderSupporterCard() {}
+//#endif
+
+/* 🎟 招待コード：Worker（/invite）を呼ぶ。create＝自分のコード、redeem＝友達のコードを使う */
+async function callInviteApi(action, payload = {}) {
+  if (!currentUser) throw Object.assign(new Error("not_logged_in"), { code: "not_logged_in" });
+  const token = await currentUser.getIdToken();
+  const res = await fetch(NOTIFY_ENDPOINT.replace(/\/notify$/, "/invite"), { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ action, ...payload }) });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || json.ok === false) throw Object.assign(new Error(json.error || `http_${res.status}`), { code: json.error || `http_${res.status}` });
+  return json;
+}
+/* 招待のリンク（?invite=コード）から来た人は、コードを入れておく */
+try {
+  const fromLink = new URLSearchParams(location.search).get("invite");
+  if (fromLink && /^[A-Za-z0-9]{1,8}$/.test(fromLink)) sessionStorage.setItem("yuInviteCode", fromLink.toUpperCase());
+} catch (_) { /* 保存できなくても、手で入れられる */ }
+
 function showNameScreen(origin = "login") {
   nameScreenOrigin = origin;
   showError(nameError, "");
   if (nameInput) nameInput.value = "";
+  const codeInput = document.getElementById("inviteCodeInput");
+  if (codeInput) { try { codeInput.value = sessionStorage.getItem("yuInviteCode") || ""; } catch (_) { codeInput.value = ""; } }
   showAuthScreen(nameScreen);
 }
 
@@ -802,6 +944,18 @@ startChatButton?.addEventListener("click", async () => {
     if (existing.exists() && existing.data().uid !== currentUser.uid) {
       showError(nameError, "その名前はすでに使われています。");
       return;
+    }
+
+    /* 1.5 新しく始める人は、招待コードが必要（もう登録している人が、アカウントを探して入るときは要らない） */
+    if (!existing.exists() && !document.documentElement.classList.contains("native-app")) {   // iPhone アプリは、招待コード無し（Web版だけの入り口の制限）
+      const code = (document.getElementById("inviteCodeInput")?.value || "").trim().toUpperCase();
+      if (!code) { showError(nameError, "招待コードを入力してください。友達に教えてもらってね。"); return; }
+      try {
+        await callInviteApi("redeem", { code });
+      } catch (error) {
+        showError(nameError, error.code === "invalid_code" ? "招待コードが正しくありません。もう一度確かめてください。" : error.code === "code_full" ? "この招待コードは、使える人数に達しました。別の友達にコードをもらってください。" : "招待コードを確認できませんでした。通信を確かめて、もう一度お試しください。");
+        return;
+      }
     }
 
     /* 2. 保存してアプリへ（保存後の画面表示で起きたエラーは「保存失敗」として扱わない） */
@@ -848,17 +1002,18 @@ async function enterAppAs(name, existingData, seq) {
   /* プロフィール画像はこのアカウントのものだけを使う（新しいアカウントは画像なし） */
   myProfileImageData = await normalizeProfileImage(existingData?.profileImage || "");
 
-  try {
-    await withTimeout(saveUserProfile(), 15000, "app-timeout-save");
-  } catch (error) {
-    if (!existingData) {
+  if (existingData) {
+    /* 既存のアカウントは、保存の完了を待たずに画面を出す（失敗してもログインは続ける）。読み取り済みの情報を渡して、同じ文書の読み直しもしない */
+    saveUserProfile(existingData).catch((error) => logFirebaseError("プロフィール更新エラー（ログインは続行）", error));
+  } else {
+    try {
+      await withTimeout(saveUserProfile(), 15000, "app-timeout-save");
+    } catch (error) {
       username = null;
       localStorage.removeItem("yuuchat_username");
       myProfileImageData = "";
       throw error;
     }
-    /* 既存のアカウントはプロフィールの更新に失敗してもログインは続ける */
-    logFirebaseError("プロフィール更新エラー（ログインは続行）", error);
   }
 
   if (seq !== authResolveSeq) return;
@@ -872,12 +1027,11 @@ async function enterAppAs(name, existingData, seq) {
   }
 }
 
-async function saveUserProfile() {
+async function saveUserProfile(knownData) {
   if (!currentUser || !username) return;
 
   const userRef = doc(db, "users", username);
-  const existing = await getDoc(userRef);
-  const oldData = existing.exists() ? existing.data() : {};
+  const oldData = knownData || ((await getDoc(userRef)).data() || {});
 
   await setDoc(userRef, {
     uid: currentUser.uid,
@@ -1018,7 +1172,8 @@ async function startApp() {
 
   const session = ++appSessionSeq;
   const startedUid = currentUser.uid;
-  await waitForFirestoreAuth();
+  if (firestoreAuthVerifiedUid === startedUid) firestoreAuthVerifiedUid = null;
+  else await waitForFirestoreAuth();
   if (session !== appSessionSeq || !currentUser || currentUser.uid !== startedUid || !username) return;
 
   /* チャット・グループの読み取りは token.name で本人確認するので、購読の前に名前クレームを同期する */
@@ -1029,16 +1184,25 @@ async function startApp() {
     resetNewMessageWatch();
     listenFriends();
     listenGroups();
-    restoreNotificationsIfGranted();
+    loadSupporterData(true);
+    setTimeout(restoreNotificationsIfGranted, 3000);   /* 通知の再設定は急がない（起動の通信と取り合わないよう、少し待つ） */
     updateNotifyAnnouncement();
     listenMyCoins();
+//#if WEB
     listenMyBetHistory();
+//#endif
     listenGameInvites();
+//#if WEB
     listenManualRaces();
+//#endif
     checkLatestAnnouncement();
     updateAdminVisibility();
+//#if WEB
     catchUpMissedRaces();
     try { initializeSafeRace(); } catch (e) { console.error("レース初期化エラー:", e); }
+//#else
+//@     startServerClockSync();
+//#endif
   } catch (error) {
     console.error("アプリ起動エラー:", error);
   }
@@ -1278,6 +1442,8 @@ let friendDocsAsUser1 = null;
 let friendDocsAsUser2 = null;
 
 function stopFriendListeners() {
+  stopFriendRequestListeners();
+  stopBlockListener();
   if (unsubscribeFriends) { unsubscribeFriends(); unsubscribeFriends = null; }
   if (unsubscribeFriendsAsUser2) { unsubscribeFriendsAsUser2(); unsubscribeFriendsAsUser2 = null; }
   friendDocsAsUser1 = null;
@@ -1292,6 +1458,7 @@ function toFriendEntry(item, meIsUser1) {
     id: item.id,
     friend: data[other],
     friendshipId: item.id,
+    friendUid: data[`${other}Uid`] || "",
     photo: data[`${other}Photo`] || "",
     lastMessageAt: data.lastMessageAt || null,
     lastMessageSenderUid: data.lastMessageSenderUid || "",
@@ -1310,6 +1477,9 @@ function toFriendEntry(item, meIsUser1) {
 function listenFriends() {
   if (!username) return;
   stopFriendListeners();
+  listenFriendRequests();
+  loadMyYuId();
+  listenBlocks();
 
   const rebuild = () => {
     if (!friendDocsAsUser1 || !friendDocsAsUser2) return; /* 両方そろってから表示する */
@@ -1336,6 +1506,32 @@ function listenFriends() {
     (snapshot) => { friendDocsAsUser2 = snapshot.docs; rebuild(); },
     onError
   );
+}
+
+/* アプリ版（スマホ）の会話一覧：最後のメッセージの一文と時刻（Web版では CSS で隠す。読み取りは増えない＝一覧の書類にある値を使う） */
+function appChatTimeText(value) {
+  const ms = value?.toMillis ? value.toMillis() : value instanceof Date ? value.getTime() : Number(value) || 0;
+  if (!ms) return "";
+  const d = new Date(ms), now = new Date();
+  const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((day(now) - day(d)) / 86400000);
+  if (diff <= 0) return `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`;
+  if (diff === 1) return "昨日";
+  if (diff < 7) return `${"日月火水木金土"[d.getDay()]}曜`;
+  return `${d.getMonth() + 1}/${d.getDate()}`;
+}
+function appChatPreview(entry, isGroup) {
+  const el = document.createElement("div");
+  el.className = "app-chat-preview";
+  const text = entry.lastMessageHasImage ? "画像を送信しました" : String(entry.lastMessagePreview || "");
+  el.textContent = text ? (isGroup && entry.lastMessageSender ? `${entry.lastMessageSender}：${text}` : text) : "";
+  return el;
+}
+function appChatTime(entry) {
+  const el = document.createElement("div");
+  el.className = "app-chat-time";
+  el.textContent = appChatTimeText(entry.lastMessageAt);
+  return el;
 }
 
 function renderFriends() {
@@ -1369,9 +1565,10 @@ function renderFriends() {
     const name = document.createElement("div");
     name.className = "friend-name";
     name.textContent = friend.friend;
+    decorateSupporterName(name, friend.friendUid, 14);
 
-    info.append(buildNameWithUnreadMark(name, friend.unread && !isViewingChat("friend", friend.friendshipId)));
-    item.append(avatar, info);
+    info.append(buildNameWithUnreadMark(name, friend.unread && !isViewingChat("friend", friend.friendshipId)), appChatPreview(friend, false));
+    item.append(avatar, info, appChatTime(friend));
 
     /* タップ：その友達との1対1チャットを開く（ほかのタブを表示中でもチャット画面に切り替える）
        長押し（スマホ・iPad）・右クリック（パソコン）：友達の削除 */
@@ -1395,43 +1592,119 @@ function renderFriends() {
   }
 }
 
+/* 👥 友達申請：名前を入れると、相手に申請が届く。相手が承認すると友達になる（名前を入れるだけでは友達にならない）。
+   友達の書類を作るのは通知 Worker だけ（/friend）。申請は、友達一覧の上に出る */
+async function callFriendApi(action, payload = {}) {
+  if (!currentUser || !username) throw Object.assign(new Error("not_logged_in"), { code: "not_logged_in" });
+  const token = await currentUser.getIdToken();
+  const res = await fetch(NOTIFY_ENDPOINT.replace(/\/notify$/, "/friend"), { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ action, username, ...payload }) });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || json.ok === false) throw Object.assign(new Error(json.error || `http_${res.status}`), { code: json.error || `http_${res.status}` });
+  return json;
+}
+const FRIEND_ERRORS = {
+  not_found: "そのユーザーは見つかりません。", self: "自分自身は追加できません。", already_friends: "すでに友達です。", already_requested: "すでに申請ずみです。相手の承認を待っています。",
+  too_many: "申請が多すぎます。承認されていない申請を取り消してからにしてください。", you_blocked: "その人はブロックしています。", blocked: "友達になれませんでした。", gone: "その申請は、もうありません。", bad_name: "名前を確かめてください。", bad_id: "ゆうIDは、数字と英字8文字です。もう一度確かめてください。"
+};
 addFriendButton?.addEventListener("click", async () => {
-  const friendName = prompt("追加したい友達の名前を入力してください。");
-  if (friendName === null) return;
-
-  const trimmed = friendName.trim();
-  if (!trimmed) return alert("名前を入力してください。");
-  if (trimmed === username) return alert("自分自身は追加できません。");
-
+  const friendId = prompt("友達申請したい人の「ゆうID」（8文字）を入力してください。\n名前は同じ人がいても、IDはひとりひとり違います。\n（相手が承認すると、友達になります）");
+  if (friendId === null) return;
+  const trimmed = friendId.trim();
+  if (!trimmed) return alert("ゆうIDを入力してください。");
   try {
-    const userDoc = await getDoc(doc(db, "users", trimmed));
-    if (!userDoc.exists()) return alert("そのユーザーは見つかりません。");
-
-    const userData = userDoc.data();
-    const friendshipId = createFriendshipId(username, trimmed);
-    const friendshipRef = doc(db, "friends", friendshipId);
-    const existing = await getDoc(friendshipRef);
-    if (existing.exists()) return alert("すでに友達です。");
-
-    const myImage = getMyProfileImage();
-    const isUser1 = username < trimmed;
-
-    await setDoc(friendshipRef, {
-      user1: isUser1 ? username : trimmed,
-      user2: isUser1 ? trimmed : username,
-      user1Uid: isUser1 ? currentUser.uid : userData.uid,
-      user2Uid: isUser1 ? userData.uid : currentUser.uid,
-      user1Photo: isUser1 ? myImage : (userData.profileImage || ""),
-      user2Photo: isUser1 ? (userData.profileImage || "") : myImage,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp()
-    });
-
-    alert(`${trimmed}を友達に追加しました。`);
+    const r = await callFriendApi("request", { yuId: trimmed });
+    alert(r.accepted ? `${r.name}さんも申請してくれていたので、友達になりました。` : `${r.name}さんに友達申請を送りました。承認されると、友達になります。`);
   } catch (error) {
-    console.error("友達追加エラー:", error);
-    alert("友達追加に失敗しました。");
+    if (!FRIEND_ERRORS[error.code]) console.error("友達申請エラー:", error);
+    alert(FRIEND_ERRORS[error.code] || "友達申請に失敗しました。時間をおいて、もう一度お試しください。");
   }
+});
+
+async function loadMyYuId() {   // 自分のゆうID（初回だけ Worker が作る）。端末にも控えて、次からは呼ばない
+  const el = document.getElementById("myYuId"); if (!el) return;
+  const key = `yuId:${currentUser?.uid}`;
+  let id = ""; try { id = localStorage.getItem(key) || ""; } catch {}
+  if (!id) { try { id = (await callFriendApi("myId")).yuId || ""; if (id) localStorage.setItem(key, id); } catch (e) { console.error("ゆうID取得エラー:", e); } }
+  el.textContent = id || "（取得できませんでした）";
+}
+document.getElementById("copyYuId")?.addEventListener("click", async () => {
+  const id = document.getElementById("myYuId")?.textContent || "";
+  if (!/^[A-Z2-9]{8}$/.test(id)) return;
+  try { await navigator.clipboard.writeText(id); alert("ゆうIDをコピーしました。"); } catch { prompt("ゆうID（コピーして友達に送ってください）", id); }
+});
+
+/* 🗑 アカウントの削除（本人）。名前を入力して確かめ、Worker（/account）が、データ・ログイン情報をまとめて消す。App Store の審査で必要 */
+const ACCOUNT_DELETE_ERRORS = {
+  confirm_mismatch: "入力した名前が、あなたの名前と一致しません。", blocked: "いま、削除できない状態です。しばらくして、もう一度お試しください。",
+  cannot_target_admin: "管理者のアカウントは、ここからは削除できません。", user_not_found: "アカウントのデータが見つかりません。"
+};
+document.getElementById("deleteAccountButton")?.addEventListener("click", async () => {
+  if (!currentUser || !username) return;
+  if (!confirm("アカウントを完全に削除します。\nメッセージ・友達・コインなど、あなたのデータはすべて消え、元に戻せません。\n\n削除を続けますか？")) return;
+  const typed = prompt(`確認のため、あなたの名前「${username}」を、そのまま入力してください。`);
+  if (typed === null) return;
+  try {
+    const token = await currentUser.getIdToken();
+    const res = await fetch(NOTIFY_ENDPOINT.replace(/\/notify$/, "/account"), { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ action: "deleteMyAccount", username, confirmName: typed }) });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || json.ok === false) {
+      const code = json.error || `http_${res.status}`;
+      if (!ACCOUNT_DELETE_ERRORS[code]) console.error("アカウント削除エラー:", code, json);
+      alert(ACCOUNT_DELETE_ERRORS[code] || `アカウントを削除できませんでした。時間をおいて、もう一度お試しください。（${code}）`);
+      return;
+    }
+    alert("アカウントを削除しました。ご利用ありがとうございました。");
+    skipLogoutConfirm = true;
+    logoutButton?.click();   // 画面・購読の後片づけと、サインアウト
+  } catch (error) {
+    console.error("アカウント削除エラー:", error);
+    alert("アカウントを削除できませんでした。通信を確かめて、もう一度お試しください。");
+  }
+});
+
+let friendReqIn = [], friendReqOut = [], friendReqInSeen = null, unsubscribeReqIn = null, unsubscribeReqOut = null;
+function stopFriendRequestListeners() {
+  if (unsubscribeReqIn) { unsubscribeReqIn(); unsubscribeReqIn = null; }
+  if (unsubscribeReqOut) { unsubscribeReqOut(); unsubscribeReqOut = null; }
+  friendReqIn = []; friendReqOut = []; friendReqInSeen = null;
+  renderFriendRequests();
+}
+function listenFriendRequests() {
+  stopFriendRequestListeners();
+  if (!currentUser) return;
+  const onError = (error) => console.error("友達申請の監視エラー:", error);
+  unsubscribeReqIn = onSnapshot(query(collection(db, "friendRequests"), where("toUid", "==", currentUser.uid)), (snapshot) => {
+    friendReqIn = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+    if (friendReqInSeen) friendReqIn.filter((r) => !friendReqInSeen.has(r.id)).forEach((r) => showAppToast("👋 友達申請", `${r.fromName}さんから友達申請が届きました`));
+    friendReqInSeen = new Set(friendReqIn.map((r) => r.id));
+    renderFriendRequests();
+  }, onError);
+  unsubscribeReqOut = onSnapshot(query(collection(db, "friendRequests"), where("fromUid", "==", currentUser.uid)), (snapshot) => {
+    friendReqOut = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+    renderFriendRequests();
+  }, onError);
+}
+function renderFriendRequests() {
+  const box = document.getElementById("friendRequestsBox");
+  if (!box) return;
+  if (!friendReqIn.length && !friendReqOut.length) { box.innerHTML = ""; box.classList.add("hidden"); return; }
+  box.classList.remove("hidden");
+  box.innerHTML = [
+    ...friendReqIn.map((r) => `<div class="friend-req"><span>👋 <b>${escapeHTML(r.fromName || "")}</b>さんから友達申請</span><button type="button" class="friend-req-yes" data-req-accept="${escapeHTML(r.id)}">承認</button><button type="button" class="friend-req-no" data-req-decline="${escapeHTML(r.id)}">断る</button></div>`),
+    ...friendReqOut.map((r) => `<div class="friend-req out"><span>申請中：<b>${escapeHTML(r.toName || "")}</b>さん</span><button type="button" class="friend-req-no" data-req-cancel="${escapeHTML(r.id)}">取り消す</button></div>`)
+  ].join("");
+}
+document.getElementById("friendRequestsBox")?.addEventListener("click", async (event) => {
+  const btn = event.target.closest("button"); if (!btn) return;
+  const id = btn.dataset.reqAccept || btn.dataset.reqDecline || btn.dataset.reqCancel; if (!id) return;
+  btn.disabled = true;
+  try {
+    if (btn.dataset.reqCancel) await callFriendApi("cancel", { id });
+    else {
+      const r = await callFriendApi("respond", { id, accept: !!btn.dataset.reqAccept });
+      if (r.accepted) showAppToast("👥 友達", `${r.name}さんと友達になりました`);
+    }
+  } catch (error) { btn.disabled = false; alert(FRIEND_ERRORS[error.code] || "処理できませんでした。時間をおいて、もう一度お試しください。"); }
 });
 
 /* 友達関係の解除：friends/{friendshipId} だけを消す（自分と相手の両方の友達一覧から消える）
@@ -1475,19 +1748,93 @@ function attachLongPress(element, onLongPress, delay = 550) {
   ["pointerup", "pointercancel", "pointerleave"].forEach((type) => element.addEventListener(type, cancel));
 }
 
+/* 📜 利用規約とプライバシーポリシーへの同意（はじめて使うとき・規約を変えたとき。同意しないとは、使えない） */
+const TERMS_VERSION = "2026-11-11";
+let termsAsked = false;
+function askTermsIfNeeded(data) {
+  if (termsAsked || !data || data.termsVersion === TERMS_VERSION || !username) return;
+  termsAsked = true;
+  const overlay = document.createElement("div");
+  overlay.id = "termsOverlay"; overlay.className = "terms-overlay";
+  overlay.innerHTML = `<div class="terms-card" role="dialog" aria-modal="true" aria-label="利用規約">
+    <h3>📜 ゆうChat の利用規約とプライバシーポリシー</h3>
+    <p>ゆうChat を使うには、次の内容に同意してください。</p>
+    <ul><li>人をいやな気持ちにさせる内容（いやがらせ・いじめ・暴力・性的な内容・差別・個人情報の公開 など）を、送ったり投稿したりしてはいけません。</li>
+    <li>そのような内容を見つけたら「通報」できます。ブロックもできます。運営は、通報を確認して、内容の削除や利用の停止を行います。</li>
+    <li>ゆうコインは、ゲームの中だけで使えるものです。現金や商品には換えられません。</li>
+    <li>名前・メッセージ・画像・写真・通知の情報などを、ゆうChat の機能のために使います。くわしくはプライバシーポリシーを読んでください。</li></ul>
+    <p class="terms-links"><a href="./terms.html" target="_blank" rel="noopener">利用規約</a>　<a href="./privacy.html" target="_blank" rel="noopener">プライバシーポリシー</a></p>
+    <div class="terms-buttons"><button type="button" id="termsNo">同意しない（ログアウト）</button><button type="button" id="termsYes" class="terms-yes">同意して使う</button></div></div>`;
+  document.body.appendChild(overlay);
+  overlay.querySelector("#termsYes").addEventListener("click", async (event) => {
+    event.currentTarget.disabled = true;
+    try { await updateDoc(doc(db, "users", username), { termsVersion: TERMS_VERSION, termsAcceptedAt: serverTimestamp() }); overlay.remove(); }
+    catch (error) { console.error("規約の同意の保存エラー:", error); event.currentTarget.disabled = false; alert("保存できませんでした。通信を確かめて、もう一度押してください。"); }
+  });
+  overlay.querySelector("#termsNo").addEventListener("click", () => { overlay.remove(); termsAsked = false; document.getElementById("logoutButton")?.click(); });
+}
+
 /* 友達のメニュー（チャット画面の「⋯」） */
 function openFriendMenu(friend) {
   if (!friend) return;
   const modal = openChatModal(`
     <h3>${escapeHTML(friend.friend)}</h3>
     <div class="friend-menu-actions">
+      <button class="modal-secondary" type="button" data-friend-report>🚩 通報する</button>
+      <button class="modal-danger" type="button" data-friend-block>🚫 ブロックする</button>
       <button class="modal-danger" type="button" data-friend-delete>友達を削除</button>
     </div>
     <div class="modal-buttons">
       <button class="modal-secondary" type="button" data-modal-close>閉じる</button>
     </div>`);
   modal?.querySelector("[data-friend-delete]")?.addEventListener("click", () => openDeleteFriendDialog(friend));
+  modal?.querySelector("[data-friend-report]")?.addEventListener("click", () => openReportModal({ kind: "user", name: friend.friend, label: `${friend.friend}さん` }));
+  modal?.querySelector("[data-friend-block]")?.addEventListener("click", async () => { if (await blockUser(friend.friend)) closeChatModal(); });
 }
+
+/* 🚩 通報とブロック（ユーザーが作る内容を扱うアプリに必要な機能）。通報は管理者が見る。ブロックすると、友達関係が解除され、相手は友達申請もできず、グループでも相手のメッセージは出ない */
+const REPORT_REASON_LABELS = { harassment: "いやがらせ・いじめ", inappropriate: "不適切な内容（暴力・性的・差別など）", spam: "迷惑・スパム", impersonation: "なりすまし", other: "その他" };
+function openReportModal({ kind, refId = "", name = "", label = "" }) {
+  const modal = openChatModal(`
+    <h3>🚩 通報する</h3>
+    <p class="group-modal-note">${escapeHTML(label || name)} を通報します。理由を選んでください。運営が確認します（相手には知らされません）。</p>
+    <div class="report-reasons">${Object.entries(REPORT_REASON_LABELS).map(([k, v], i) => `<label class="report-reason"><input type="radio" name="reportReason" value="${k}" ${i === 0 ? "checked" : ""}> ${escapeHTML(v)}</label>`).join("")}</div>
+    <textarea id="reportNote" class="report-note" maxlength="200" placeholder="くわしく（なくてもOK）"></textarea>
+    <div class="modal-buttons"><button class="modal-secondary" type="button" data-modal-close>キャンセル</button><button class="modal-danger" type="button" data-report-send>通報する</button></div>`);
+  modal?.querySelector("[data-report-send]")?.addEventListener("click", async (event) => {
+    const button = event.currentTarget; button.disabled = true;
+    try {
+      await callFriendApi("report", { kind, refId, name, reason: modal.querySelector('input[name="reportReason"]:checked')?.value || "other", note: modal.querySelector("#reportNote")?.value || "" });
+      closeChatModal(); showAppToast("🚩 通報", "通報を受け付けました。ありがとうございます");
+    } catch (error) { button.disabled = false; alert(error.code === "too_many" ? "通報が多すぎます。しばらくしてから、お願いします。" : error.code === "gone" ? "対象が見つかりません。" : error.code === "self" ? "自分は通報できません。" : "通報できませんでした。時間をおいて、もう一度お試しください。"); }
+  });
+}
+async function blockUser(name) {
+  if (!confirm(`${name}さんをブロックしますか？\n友達関係は解除され、相手は友達申請もできなくなります。（マイページから解除できます）`)) return false;
+  try { await callFriendApi("block", { name }); showAppToast("🚫 ブロック", `${name}さんをブロックしました`); return true; }
+  catch (error) { alert(FRIEND_ERRORS[error.code] || "ブロックできませんでした。時間をおいて、もう一度お試しください。"); return false; }
+}
+let blockedList = [], blockedUids = new Set(), unsubscribeBlocks = null;
+function stopBlockListener() { if (unsubscribeBlocks) { unsubscribeBlocks(); unsubscribeBlocks = null; } blockedList = []; blockedUids = new Set(); renderBlockedList(); }
+function listenBlocks() {
+  stopBlockListener();
+  if (!currentUser) return;
+  unsubscribeBlocks = onSnapshot(query(collection(db, "blocks"), where("blockerUid", "==", currentUser.uid)), (snapshot) => {
+    blockedList = snapshot.docs.map((d) => d.data());
+    blockedUids = new Set(blockedList.map((b) => b.blockedUid));
+    renderBlockedList();
+  }, (error) => console.error("ブロックの監視エラー:", error));
+}
+function renderBlockedList() {
+  const box = document.getElementById("blockedList");
+  if (!box) return;
+  box.innerHTML = blockedList.length ? blockedList.map((b) => `<div class="blocked-row"><span>🚫 ${escapeHTML(b.blockedName || "")}</span><button type="button" data-unblock="${escapeHTML(b.blockedUid)}">解除</button></div>`).join("") : '<p class="blocked-none">ブロックしている人は、いません。</p>';
+}
+document.getElementById("blockedList")?.addEventListener("click", async (event) => {
+  const btn = event.target.closest("[data-unblock]"); if (!btn) return;
+  btn.disabled = true;
+  try { await callFriendApi("unblock", { uid: btn.dataset.unblock }); } catch (error) { btn.disabled = false; alert("解除できませんでした。"); }
+});
 
 /* 削除の確認（誤操作を防ぐため、必ずこの画面で「友達を削除」を押したときだけ消す） */
 function openDeleteFriendDialog(friend) {
@@ -1576,8 +1923,8 @@ function renderGroups() {
     const memberCount = Array.isArray(group.members) ? group.members.length : 0;
     members.textContent = `${memberCount}人`;
 
-    info.append(buildNameWithUnreadMark(name, group.unread && !isViewingChat("group", group.id)), members);
-    item.append(avatar, info);
+    info.append(buildNameWithUnreadMark(name, group.unread && !isViewingChat("group", group.id)), members, appChatPreview(group, true));
+    item.append(avatar, info, appChatTime(group));
     item.addEventListener("click", () => selectGroupChat(group));
     groupsList.appendChild(item);
   });
@@ -1655,6 +2002,7 @@ function openGroupCreateModal() {
     const name = modal.querySelector("#groupNameInput")?.value.trim() || "";
     if (!name) { errorEl.textContent = "グループ名を入力してください。"; return; }
     if (name.length > GROUP_NAME_MAX) { errorEl.textContent = `グループ名は${GROUP_NAME_MAX}文字以内にしてください。`; return; }
+    if (hasNgWord(name)) { errorEl.textContent = NG_MESSAGE; return; }
     if (groupActionBusy) return;
     groupActionBusy = true;
     event.currentTarget.disabled = true;
@@ -1879,6 +2227,7 @@ function renderChatHeaderForFriend(friend) {
   const name = document.createElement("div");
   name.className = "chat-header-name";
   name.textContent = friend.friend;
+  decorateSupporterName(name, friend.friendUid, 16);
 
   info.append(name);
   wrap.append(avatar, info);
@@ -1952,6 +2301,7 @@ function selectFriendChat(friend) {
   replyingMessage = null;
   updateReplyBar();
   renderChatHeaderForFriend(friend);
+  document.body.classList.add("chat-open");
   if (messageInput) messageInput.disabled = false;
   if (sendButton) sendButton.disabled = false;
   renderFriends();
@@ -1969,6 +2319,7 @@ function selectGroupChat(group) {
   replyingMessage = null;
   updateReplyBar();
   renderChatHeaderForGroup(group);
+  document.body.classList.add("chat-open");
   if (messageInput) messageInput.disabled = false;
   if (sendButton) sendButton.disabled = false;
   renderFriends();
@@ -1986,6 +2337,7 @@ function resetChat() {
 
   if (unsubscribeMessages) { unsubscribeMessages(); unsubscribeMessages = null; }
   if (chatHeader) chatHeader.textContent = "相手を選択してください";
+  document.body.classList.remove("chat-open");
   if (messageInput) messageInput.disabled = true;
   if (sendButton) sendButton.disabled = true;
   if (!isSendingMessage) clearPendingImage();
@@ -2235,7 +2587,7 @@ messagesElement?.addEventListener("scroll", () => {
 function renderSelectedMessages(allMessages, { scrollMode = "bottom", olderState = null } = {}) {
   if (!messagesElement) return;
 
-  const messages = allMessages.filter(isMessageForSelectedChat);
+  const messages = allMessages.filter((m) => isMessageForSelectedChat(m) && !(m.senderUid && blockedUids.has(m.senderUid)));   // ブロックした人のメッセージは出さない
 
   /* 描き直す前に、見ていた位置（画面の一番上に見えているメッセージと、そのずれ）を覚えておく */
   const previousLastId = messagesElement.dataset.lastMessageId || "";
@@ -2316,6 +2668,8 @@ function renderMessage(message, readInfo = getSelectedChatReadInfo()) {
 
   const bubble = document.createElement("div");
   bubble.className = "message-bubble";
+  const supporterEntry = message.deleted ? null : getSupporter(message.senderUid);
+  if (supporterEntry) applyBubbleStyle(bubble, supporterEntry);
 
   if (message.deleted) {
     const deleted = document.createElement("div");
@@ -2327,6 +2681,7 @@ function renderMessage(message, readInfo = getSelectedChatReadInfo()) {
       const sender = document.createElement("div");
       sender.className = "message-user";
       sender.textContent = senderName;
+      if (supporterEntry) decorateSupporterName(sender, message.senderUid, 13);
       bubble.appendChild(sender);
     }
 
@@ -2383,6 +2738,14 @@ function renderMessage(message, readInfo = getSelectedChatReadInfo()) {
     reactionButton.addEventListener("click", () => addReaction(message));
 
     actions.append(replyButton, reactionButton);
+
+    if (!isMine && message.id) {
+      const reportButton = document.createElement("button");
+      reportButton.type = "button";
+      reportButton.textContent = "通報";
+      reportButton.addEventListener("click", () => openReportModal({ kind: "message", refId: message.id, name: message.sender || "", label: `${message.sender || "この人"}のメッセージ` }));
+      actions.appendChild(reportButton);
+    }
 
     if (isMine) {
       const deleteButton = document.createElement("button");
@@ -2678,6 +3041,7 @@ async function sendMessage() {
     if (pendingImage?.status === "error") renderImagePreview();
     return;
   }
+  if (text && hasNgWord(text)) { alert(NG_MESSAGE); return; }   // 暴言などは送れない（入力は消さない）
 
   if (image && typeof navigator !== "undefined" && navigator.onLine === false) {
     sendingImage.error = "通信できませんでした。電波の良い場所で、もう一度送信してください。";
@@ -3212,8 +3576,9 @@ function isStandaloneApp() {
   return window.matchMedia?.("(display-mode: standalone)").matches || navigator.standalone === true;
 }
 
+let notifyDiag = "";   // iPhone アプリ：原因をさがすための目印（画面の小さな文字に出す）
 function setNotificationStatus(text, state) {
-  if (notificationStatusEl) notificationStatusEl.textContent = text;
+  if (notificationStatusEl) notificationStatusEl.textContent = IN_NATIVE_APP && notifyDiag && (state === "unsupported" || state === "denied") ? `${text} [${notifyDiag}]` : text;   // 目印は、できないときだけ出す
   if (notificationButton) {
     notificationButton.dataset.state = state || "";
     notificationButton.textContent = state === "on" ? "🔕 通知をOFFにする" : "🔔 通知をONにする";
@@ -3228,10 +3593,39 @@ function getUnsupportedNotificationText() {
   return "この端末・ブラウザでは通知を利用できません。";
 }
 
+/* 通知（FCM）の部品は、通知まわりを使うときに初めて読み込む（起動を軽くするため） */
+let fcmModulePromise = null;
+function loadFcmModule() {
+  if (!fcmModulePromise) {
+    fcmModulePromise = import("https://www.gstatic.com/firebasejs/12.19.0/firebase-messaging.js").catch((error) => { fcmModulePromise = null; throw error; });
+  }
+  return fcmModulePromise;
+}
+
+/* iPhone アプリ：通知は、アプリの部品（FirebaseMessaging）で受ける。Web のように、ブラウザの通知・Service Worker は使わない */
+if (IN_NATIVE_APP) {   // あそぶのタイルの説明から、賭けのゲームの名前を外す
+  const t = document.querySelector('.play-tile[data-goto="yuworld"]:not([data-game-open]) span');
+  if (t) t.textContent = "ゲーム・お店";
+}
+const NATIVE_OLD_TEXT = "このアプリは古い版のため、通知が使えません。TestFlight（App Store）から、最新版に更新してください。";
+const NATIVE_FM = IN_NATIVE_APP ? (window.Capacitor?.registerPlugin?.("FirebaseMessaging") || null) : null;
+async function notifyPermission() {   // "granted" | "denied" | "default" | "unsupported"
+  if (NATIVE_FM) {
+    try { const r = await NATIVE_FM.checkPermissions(); notifyDiag = `部品:あり`; return r.receive === "granted" ? "granted" : r.receive === "denied" ? "denied" : "default"; }
+    catch (e) {
+      console.error("通知の許可の確認エラー:", e);
+      notifyDiag = `部品エラー:${String(e?.code || e?.message || e).slice(0, 40)}`;
+      /* アプリに通知の部品が入っていない（古い版）：更新を案内する。それ以外の失敗は、押せる状態のままにして、押したときに理由を出す */
+      return /unimplemented|not implemented|not available/i.test(`${e?.code || ""} ${e?.message || ""}`) ? "plugin-missing" : "default";
+    }
+  }
+  return typeof Notification === "undefined" ? "unsupported" : Notification.permission;
+}
 async function isFcmAvailable() {
+  if (NATIVE_FM) return true;
   if (typeof Notification === "undefined" || !("serviceWorker" in navigator)) return false;
   try {
-    return await isSupported();
+    return await (await loadFcmModule()).isSupported();
   } catch (error) {
     console.error("通知の対応確認エラー:", error);
     return false;
@@ -3241,14 +3635,18 @@ async function isFcmAvailable() {
 /* 今の状態をボタンと説明文に反映する（許可は求めない） */
 async function refreshNotificationStatus() {
   if (!(await isFcmAvailable())) {
+    if (IN_NATIVE_APP) notifyDiag = `アプリ判定:あり 部品:なし Capacitor:${typeof window.Capacitor} registerPlugin:${typeof window.Capacitor?.registerPlugin}`;
     setNotificationStatus(getUnsupportedNotificationText(), "unsupported");
     return;
   }
-  if (Notification.permission === "denied") {
-    setNotificationStatus("通知がブロックされています。ブラウザや端末の設定から、このサイトの通知を許可してください。", "denied");
+  const perm = await notifyPermission();
+  notifyDiag = `許可:${perm}`;
+  if (perm === "plugin-missing") { setNotificationStatus(NATIVE_OLD_TEXT, "unsupported"); return; }
+  if (perm === "denied") {
+    setNotificationStatus(NATIVE_FM ? "通知がブロックされています。iPhone の「設定」→「ゆうChat」→「通知」から許可してください。" : "通知がブロックされています。ブラウザや端末の設定から、このサイトの通知を許可してください。", "denied");
     return;
   }
-  if (Notification.permission === "granted" && isNotifyOptedIn() && localStorage.getItem(FCM_TOKEN_STORAGE_KEY)) {
+  if (perm === "granted" && isNotifyOptedIn() && localStorage.getItem(FCM_TOKEN_STORAGE_KEY)) {
     setNotificationStatus("この端末に通知が届きます。（ボタンを押すとOFFにできます）", "on");
     return;
   }
@@ -3270,12 +3668,14 @@ notificationButton?.addEventListener("click", async () => {
 
   /* iOS Safari はユーザー操作の直後でないと許可ダイアログを出さないので、
      他の await より前に許可を求める */
-  let permission = typeof Notification === "undefined" ? "unsupported" : Notification.permission;
+  let permission = await notifyPermission();
+  if (permission === "plugin-missing") { setNotificationStatus(NATIVE_OLD_TEXT, "unsupported"); return; }
   if (permission === "default") {
     try {
-      permission = await Notification.requestPermission();
+      permission = NATIVE_FM ? ((await NATIVE_FM.requestPermissions()).receive === "granted" ? "granted" : "denied") : await Notification.requestPermission();
     } catch (error) {
       console.error("通知許可エラー:", error);
+      if (NATIVE_FM) { setNotificationStatus(`通知の許可を確認できませんでした。（${String(error?.message || error?.code || "不明なエラー").slice(0, 80)}）`, "off"); return; }
     }
   }
 
@@ -3295,7 +3695,7 @@ notificationButton?.addEventListener("click", async () => {
     markNotifySetupDone();
     setNotificationStatus("この端末に通知が届きます。（ボタンを押すとOFFにできます）", "on");
   } else {
-    setNotificationStatus("通知の設定に失敗しました。時間をおいてもう一度お試しください。", "off");
+    setNotificationStatus(`通知の設定に失敗しました。時間をおいてもう一度お試しください。${lastNotifyError ? `（${lastNotifyError}）` : ""}`, "off");
   }
 });
 
@@ -3303,7 +3703,7 @@ notificationButton?.addEventListener("click", async () => {
    許可を求めずにトークンを更新する（ONにしていない人・OFFにした人には登録しない） */
 async function restoreNotificationsIfGranted() {
   try {
-    if (isNotifyOptedIn() && await isFcmAvailable() && Notification.permission === "granted") {
+    if (isNotifyOptedIn() && await isFcmAvailable() && (await notifyPermission()) === "granted") {
       await registerFcmToken();
     }
   } catch (error) {
@@ -3315,22 +3715,28 @@ async function restoreNotificationsIfGranted() {
 async function getFcmMessaging() {
   if (fcmMessaging) return fcmMessaging;
   if (!(await isFcmAvailable())) return null;
-  fcmMessaging = getMessaging(firebaseApp);
+  fcmMessaging = (await loadFcmModule()).getMessaging(firebaseApp);
   return fcmMessaging;
 }
 
+let lastNotifyError = "";
 async function registerFcmToken() {
   if (!currentUser || !username) return false;
 
   try {
-    const messaging = await getFcmMessaging();
-    if (!messaging) return false;
-
-    const registration = await navigator.serviceWorker.register("./firebase-messaging-sw.js");
-    const token = await getToken(messaging, {
-      vapidKey: VAPID_PUBLIC_KEY,
-      serviceWorkerRegistration: registration
-    });
+    let messaging = null, token = "";
+    if (NATIVE_FM) {
+      token = (await NATIVE_FM.getToken())?.token || "";   // iPhone アプリ：アプリの部品から、通知の宛先（トークン）をもらう
+    } else {
+      messaging = await getFcmMessaging();
+      if (!messaging) return false;
+      const registration = await navigator.serviceWorker.register("./firebase-messaging-sw.js");
+      const { getToken } = await loadFcmModule();
+      token = await getToken(messaging, {
+        vapidKey: VAPID_PUBLIC_KEY,
+        serviceWorkerRegistration: registration
+      });
+    }
     if (!token) return false;
 
     /* この端末で前に使っていたトークンが変わっていたら、古い方だけ消す */
@@ -3343,13 +3749,15 @@ async function registerFcmToken() {
       uid: currentUser.uid,
       username,
       userAgent: (navigator.userAgent || "").slice(0, 200),
+      ...(NATIVE_FM ? { platform: "ios-app" } : {}),
       updatedAt: serverTimestamp()
     }, { merge: true });
 
     localStorage.setItem(FCM_TOKEN_STORAGE_KEY, token);
-    setupForegroundMessageListener(messaging);
+    if (messaging) setupForegroundMessageListener(messaging);
     return true;
   } catch (error) {
+    lastNotifyError = String(error?.message || error?.code || "").slice(0, 80);
     console.error(`[通知トークン登録エラー] code=${error?.code || "(なし)"} message=${error?.message || error}`, error);
     return false;
   }
@@ -3365,8 +3773,9 @@ async function unregisterFcmTokenForThisDevice() {
   try { await deleteDoc(doc(db, "fcmTokens", token)); } catch (error) { console.warn("通知トークン削除失敗:", error); }
 
   /* FCM 側のトークン無効化は、通信が遅くても画面を待たせないよう待たない */
+  if (NATIVE_FM) { NATIVE_FM.deleteToken().catch((error) => console.warn("FCMトークン無効化失敗:", error)); return; }
   getFcmMessaging()
-    .then((messaging) => (messaging ? deleteToken(messaging) : null))
+    .then(async (messaging) => (messaging ? (await loadFcmModule()).deleteToken(messaging) : null))
     .catch((error) => console.warn("FCMトークン無効化失敗:", error));
 }
 
@@ -3416,9 +3825,10 @@ async function requestPushNotification(messageId) {
 }
 
 /* アプリを開いて見ているときに FCM で届いた通知 → アプリ内トースト */
-function setupForegroundMessageListener(messaging) {
+async function setupForegroundMessageListener(messaging) {
   if (fcmForegroundListenerReady || !messaging) return;
   fcmForegroundListenerReady = true;
+  const { onMessage } = await loadFcmModule();
 
   onMessage(messaging, (payload) => {
     const data = payload?.data || {};
@@ -3473,8 +3883,12 @@ function parseNotificationTarget(search) {
   try {
     const params = new URLSearchParams(search || "");
     const open = params.get("open");
-    /* 🏇 ゆうダービー開始前・📢 新しいお知らせの通知は、その画面を開く */
-    if (open === "derby" || open === "announcements" || open === "games" || open === "economy") return { open };   // games：ゲームの招待の通知（招待のバナーが出る画面）
+    /* 📢 新しいお知らせなどの通知は、その画面を開く */
+//#if WEB
+    if (open === "derby" || open === "announcements" || open === "games" || open === "economy" || open === "yureal") return { open };   // games：ゲームの招待の通知（招待のバナーが出る画面）
+//#else
+//@     if (open === "announcements" || open === "games" || open === "economy" || open === "yureal") return { open };   // games：ゲームの招待の通知（招待のバナーが出る画面）
+//#endif
     if (open !== "chat") return null;
     return { open: "chat", friendship: params.get("friendship") || null, group: params.get("group") || null };
   } catch (error) {
@@ -3543,7 +3957,7 @@ if ("serviceWorker" in navigator) {
 
 /* =========================================================
    アプリ内トースト通知／ブラウザ通知
-   （メッセージ受信・ゆうダービー開始などに使用。
+   （メッセージ受信などに使用。
     FCM/サービスワーカーの設定に依存せず、常に動く軽量版）
 ========================================================= */
 
@@ -3664,10 +4078,54 @@ tabButtons.forEach((button) => {
   });
 });
 
+/* アプリ版（スマホ）：「あそぶ」の中の画面と、ヘッダーに出す画面の名前 */
+//#if WEB
+const APP_PLAY_VIEWS = ["derby", "yuworld", "economy", "games"];
+//#else
+//@ const APP_PLAY_VIEWS = ["yuworld", "economy", "games"];
+//#endif
+//#if WEB
+const APP_VIEW_TITLES = { chat: "チャット", play: "あそぶ", derby: "ゆうダービー", yuworld: "ゆうワールド", games: "ゆうワールド", economy: "ゆう経済", mart: "ゆうマート", yureal: "YuSnap β", announcements: "お知らせ", mypage: "マイページ", usermanage: "ユーザー管理" };
+//#else
+//@ const APP_VIEW_TITLES = { chat: "チャット", play: "あそぶ", yuworld: "ゆうワールド", games: "ゆうワールド", economy: "ゆう経済", mart: "ゆうマート", yureal: "YuSnap β", announcements: "お知らせ", mypage: "マイページ", usermanage: "ユーザー管理" };
+//#endif
+const appHeaderTitle = document.getElementById("appHeaderTitle");
+const appPlusMenu = document.getElementById("appPlusMenu");
+document.body.dataset.view = "chat";
+document.querySelectorAll("[data-goto]").forEach((button) => button.addEventListener("click", () => (button.dataset.gameOpen ? openGameFromWorld(button.dataset.gameOpen) : switchView(button.dataset.goto))));
+document.querySelectorAll("[data-proxy]").forEach((button) => button.addEventListener("click", () => document.getElementById(button.dataset.proxy)?.click()));
+document.getElementById("appPlusButton")?.addEventListener("click", () => appPlusMenu?.classList.toggle("hidden"));
+document.getElementById("appPlusFriend")?.addEventListener("click", () => { appPlusMenu?.classList.add("hidden"); document.getElementById("addFriendButton")?.click(); });
+document.getElementById("appPlusGroup")?.addEventListener("click", () => { appPlusMenu?.classList.add("hidden"); document.getElementById("createGroupButton")?.click(); });
+document.getElementById("chatBackButton")?.addEventListener("click", () => resetChat());
+
+/* アプリ版（スマホ）のマイページ：上のプロフィール（ヘッダーから移した名前・画像・コイン）を写す */
+function syncAppProfile() {
+  const name = document.getElementById("appProfileName");
+  if (!name) return;
+  name.textContent = (document.getElementById("myName")?.textContent || "").trim();
+  const coin = document.getElementById("appProfileCoin");
+  if (coin) coin.textContent = (document.getElementById("coinBalance")?.textContent || "0").trim();
+  const src = document.getElementById("myProfileImage");
+  const img = document.getElementById("appProfileImage");
+  const ph = document.getElementById("appProfilePlaceholder");
+  const has = !!(src && src.getAttribute("src") && !src.classList.contains("hidden"));
+  if (img) { img.classList.toggle("hidden", !has); if (has) img.src = src.src; }
+  if (ph) ph.classList.toggle("hidden", has);
+}
+/* ログアウトは、マイページのいちばん下へ */
+(() => { const bottom = document.getElementById("appAccountBottom"); const panel = mypageView?.querySelector(".panel"); if (bottom && panel) panel.appendChild(bottom); })();
+
 function switchView(view) {
   /* 👤 ユーザー管理は管理者だけ（タブも管理者にだけ表示） */
   if (view === "usermanage" && !isAdminUser()) view = "chat";
-  const views = { chat: chatView, derby: derbyView, economy: economyView, games: gamesView, yuworld: yuworldView, mart: martView, announcements: announcementsView, mypage: mypageView, usermanage: userManageView };
+  if (view === "yureal" && !yurealAllowed) view = "chat";   /* 📸 YuReal は、公開されるまで管理者だけ */
+  currentViewName = view;
+//#if WEB
+  const views = { chat: chatView, play: playView, derby: derbyView, economy: economyView, games: gamesView, yuworld: yuworldView, mart: martView, yureal: yurealView, announcements: announcementsView, mypage: mypageView, usermanage: userManageView };
+//#else
+//@   const views = { chat: chatView, play: playView, economy: economyView, games: gamesView, yuworld: yuworldView, mart: martView, yureal: yurealView, announcements: announcementsView, mypage: mypageView, usermanage: userManageView };
+//#endif
 
   Object.entries(views).forEach(([name, element]) => {
     if (!element) return;
@@ -3676,13 +4134,21 @@ function switchView(view) {
   });
 
   tabButtons.forEach((button) => {
-    button.classList.toggle("active", button.dataset.view === (view === "games" ? "yuworld" : view));   /* ゲームの画面は、ゆうワールドの中 */
+    button.classList.toggle("active", button.dataset.view === (view === "games" ? "yuworld" : view) || (button.dataset.view === "play" && APP_PLAY_VIEWS.includes(view)));   /* ゲームの画面は、ゆうワールドの中。アプリ版では、ゆうワールド・ゆう経済は「あそぶ」の中 */
   });
 
-  if (view === "chat") { markSelectedChatAsRead(); renderFriends(); renderGroups(); }
-  if (view === "mypage") loadMyPage();
+  /* アプリ版（スマホ）の見た目用：いまの画面と、会話を開いているか */
+  document.body.dataset.view = view;
+  if (appHeaderTitle) appHeaderTitle.textContent = APP_VIEW_TITLES[view] || "ゆうChat";
+  document.body.classList.toggle("chat-open", view === "chat" && !!selectedChat);
+  appPlusMenu?.classList.add("hidden");
+
+  if (view === "chat") { markSelectedChatAsRead(); renderFriends(); renderGroups(); loadSupporterData(); }
+  if (view === "mypage") { loadMyPage(); syncAppProfile(); renderSupporterCard(); }
+//#if WEB
   if (view === "derby") { refreshDerbySubscriptionsIfNeeded(); renderRaceInfo(); }
   else stopDerbySubscriptions();
+//#endif
   /* ルーム一覧の監視はゲーム画面を開いている間だけ（戻ったときに最新の一覧を読み直す）。開いているルームの監視は続ける */
   if (view === "games") loadGameRooms();
   else stopGameRoomsSubscription();
@@ -3691,13 +4157,52 @@ function switchView(view) {
   else stopYuWorldView();
   if (view === "mart") openYuMartView();
   else stopYuMartView();
+  if (view === "yureal") openYurealView();
+  else stopYurealView();
   if (view === "announcements") openAnnouncementsView();
   else stopAnnouncementsSubscription();
   if (view === "usermanage") openUserManageView();
 }
 
-/* 🎡 ゆうワールド（ゆうスロ）を初期化する。トークン・ユーザー名・最上位管理者かどうかは呼ばれた時点の状態を使う */
-initYuWorld({
+/* =========================================================
+   あとから読み込む画面（起動を軽くするため）
+   ・ゆうワールド / ゆうマート / 送金 / ゲーム部屋の描画 / 管理者の画面は、開くときに初めて読み込む
+   ・呼び出し側は今までと同じ名前の関数を呼ぶだけ（読み込み済みならそのまま実行、まだなら読み込んでから実行）
+========================================================= */
+
+let currentViewName = "chat";
+
+function lazyModule(url, init) {
+  let mod = null;
+  let promise = null;
+  return {
+    load() {
+      if (!promise) {
+        promise = import(url).then((m) => { mod = m; if (init) init(m); return m; }).catch((error) => { promise = null; throw error; });
+      }
+      return promise;
+    },
+    get: () => mod
+  };
+}
+
+function lazyLoadFailed(error) {
+  console.error("画面の読み込みエラー:", error);
+  showAppToast("読み込めませんでした", "通信環境をご確認のうえ、もう一度お試しください。");
+}
+
+/* 開く：読み込み → まだその画面を見ていれば開く。stop/reset：読み込み済みのときだけ */
+function lazyOpener(mod, name, stillWanted) {
+  return (...args) => mod.load().then((m) => (stillWanted() ? m[name](...args) : undefined)).catch(lazyLoadFailed);
+}
+function lazyCaller(mod, name) {
+  return (...args) => { const m = mod.get(); return m ? m[name](...args) : undefined; };
+}
+
+const adminCfg = () => ({ callAdmin: (action, payload) => callAdminApi(action, payload), isAdmin: () => isAdminUser(), esc: (v) => escapeHTML(v) });
+
+/* 🎡 ゆうワールド（お店の一覧）。トークン・ユーザー名・最上位管理者かどうかは呼ばれた時点の状態を使う */
+const lazyYuWorld = lazyModule("./yuworld.js?v=20261202-app3", (m) => m.initYuWorld({
   openGame: (type) => openGameFromWorld(type),
   pendingInviteTypes: () => pendingGameInvites.map((invite) => invite.gameType),
   endpoint: NOTIFY_ENDPOINT.replace(/\/notify$/, "/yuslot"),
@@ -3705,25 +4210,47 @@ initYuWorld({
   getUsername: () => username,
   isTopAdmin: () => isAdminUser(),
   onSettled: () => { /* 精算後は既存の coins リスナーが users の残高を拾って各画面を更新する */ }
-});
+}));
+function showLazyPlaceholder(id) {
+  const el = document.getElementById(id);
+  if (el && !el.firstElementChild && !el.textContent.trim()) el.innerHTML = `<div class="empty-state">読み込み中…</div>`;
+}
+const openYuWorldView = () => { showLazyPlaceholder("yuworldRoot"); return lazyOpener(lazyYuWorld, "openYuWorldView", () => currentViewName === "yuworld")(); };
+const stopYuWorldView = lazyCaller(lazyYuWorld, "stopYuWorldView");
+
+/* 📸 YuReal（いまは管理者だけ。公開の状態は、ログイン後に Worker に聞く。聞くのは1回だけ） */
+const yurealEndpoint = () => NOTIFY_ENDPOINT.replace(/\/notify$/, "/yureal");
+const lazyYureal = lazyModule("./yureal.js?v=20261112-sn7", (m) => m.initYureal({
+  endpoint: yurealEndpoint(),
+  reportEndpoint: NOTIFY_ENDPOINT.replace(/\/notify$/, "/friend"),
+  getToken: () => currentUser.getIdToken(),
+  getUsername: () => username
+}));
+const openYurealView = () => { showLazyPlaceholder("yurealRoot"); return lazyOpener(lazyYureal, "openYurealView", () => currentViewName === "yureal")(); };
+const stopYurealView = lazyCaller(lazyYureal, "stopYurealView");
+async function loadYurealConfig() {
+  if (!currentUser || yurealLoadedFor === currentUser.uid) return;
+  yurealLoadedFor = currentUser.uid;
+  try {
+    const token = await currentUser.getIdToken();
+    const res = await fetch(yurealEndpoint(), { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ action: "config", username }) });
+    const json = await res.json().catch(() => ({}));
+    yurealAllowed = res.ok && json.allowed === true;
+  } catch (error) { yurealAllowed = false; }
+  yurealTabButton?.classList.toggle("hidden", !yurealAllowed);
+}
 
 /* 🏪 ゆうマート */
-initYuMart({
+const lazyYuMart = lazyModule("./yumart.js?v=20261202-app3", (m) => m.initYuMart({
   endpoint: NOTIFY_ENDPOINT.replace(/\/notify$/, "/yuslot"),
   getToken: () => currentUser.getIdToken(),
   getUsername: () => username
-});
-
-/* 📨 友達に紹介 */
-inviteInit(document.getElementById("inviteButton"), (title, body) => showAppToast(title, body));
-
-/* 🌈 確変台の当選者（管理者だけ） */
-kakuWinnersInit({ callAdmin: (action, payload) => callAdminApi(action, payload), isAdmin: () => isAdminUser(), esc: (v) => escapeHTML(v) });
-keshiEnrollInit({ callAdmin: (action, payload) => callAdminApi(action, payload), isAdmin: () => isAdminUser(), esc: (v) => escapeHTML(v) });
-economyAdminInit({ callAdmin: (action, payload) => callAdminApi(action, payload), isAdmin: () => isAdminUser(), esc: (v) => escapeHTML(v) });
+}));
+const openYuMartView = () => { showLazyPlaceholder("yumartRoot"); return lazyOpener(lazyYuMart, "openYuMartView", () => currentViewName === "mart")(); };
+const stopYuMartView = lazyCaller(lazyYuMart, "stopYuMartView");
 
 /* 💸 コインの送金の画面 */
-transferInit({
+const lazyTransfer = lazyModule("./yutransfer.js?v=20261020-transfer1", (m) => m.transferInit({
   callEconomy: (action, payload) => callEconomyApi(action, payload),
   callAdmin: (action, payload) => callAdminApi(action, payload),
   isLoggedIn: () => Boolean(currentUser && username),
@@ -3732,14 +4259,55 @@ transferInit({
   getFriends: () => friendsData.map((f) => f.friend).filter(Boolean),
   esc: (v) => escapeHTML(v),
   toast: (title, body) => showAppToast(title, body)
-});
+}));
+const transferOpenUser = lazyOpener(lazyTransfer, "transferOpenUser", () => currentViewName === "economy");
+const transferOpenAdmin = lazyOpener(lazyTransfer, "transferOpenAdmin", () => currentViewName === "usermanage");
+const transferReset = lazyCaller(lazyTransfer, "transferReset");
+
+/* 管理者の画面（最強決定戦のエントリー・経済の状態） */
+//#if WEB
+const lazyAdminWinners = lazyModule("./yukakuwinners.js?v=20261026-grant1", (m) => m.kakuWinnersInit(adminCfg()));
+const adminWinnersOpen = lazyOpener(lazyAdminWinners, "kakuWinnersOpen", () => currentViewName === "usermanage");
+const adminWinnersReset = lazyCaller(lazyAdminWinners, "kakuWinnersReset");
+//#else
+//@ const adminWinnersOpen = () => {};
+//@ const adminWinnersReset = () => {};
+//#endif
+const lazyKeshiEnroll = lazyModule("./yukeshi-admin.js?v=20261026-ltd10", (m) => m.keshiEnrollInit(adminCfg()));
+const keshiEnrollOpen = lazyOpener(lazyKeshiEnroll, "keshiEnrollOpen", () => currentViewName === "usermanage");
+const keshiEnrollReset = lazyCaller(lazyKeshiEnroll, "keshiEnrollReset");
+const lazyEconomyAdmin = lazyModule("./yueconomy-admin.js?v=20261111-rep1", (m) => m.economyAdminInit(adminCfg()));
+const economyAdminOpen = lazyOpener(lazyEconomyAdmin, "economyAdminOpen", () => currentViewName === "usermanage");
+const economyAdminReset = lazyCaller(lazyEconomyAdmin, "economyAdminReset");
+
+/* 🎲 ヨット / 🥊 消しバトの部屋の描画：読み込み前は準備中の表示を出し、読み込めたらもう一度描く */
+const lazyYachtRoom = lazyModule("./yuyacht.js?v=20261026-yacht6");
+const lazyKeshiRoom = lazyModule("./yukeshi-room.js?v=20261202-app3");
+const lazyBilliardsRoom = lazyModule("./yubilliards.js?v=20261112-all1");
+function lazyRoomRenderer(mod, name) {
+  return (boardEl, room, c) => {
+    const m = mod.get();
+    if (m) return m[name](boardEl, room, c);
+    if (!boardEl.firstElementChild) boardEl.innerHTML = `<div class="empty-state">読み込み中…</div>`;
+    mod.load().then((loaded) => { if (boardEl.isConnected) loaded[name](boardEl, room, c); }).catch(lazyLoadFailed);
+    return undefined;
+  };
+}
+const renderYachtRoom = lazyRoomRenderer(lazyYachtRoom, "renderYachtRoom");
+const renderKeshiRoom = lazyRoomRenderer(lazyKeshiRoom, "renderKeshiRoom");
+const renderBilliardsRoom = lazyRoomRenderer(lazyBilliardsRoom, "renderBilliardsRoom");
+
+/* 📨 友達に紹介 */
+inviteInit(document.getElementById("inviteButton"), (title, body) => showAppToast(title, body), async () => (await callInviteApi("create", { username })).code);
 
 /* =========================================================
    ログアウト
 ========================================================= */
 
+let skipLogoutConfirm = false;   // アカウント削除のあとは、確認なしでログアウトの後片づけをする
 logoutButton?.addEventListener("click", async () => {
-  if (!confirm("ログアウトしますか？")) return;
+  if (!skipLogoutConfirm && !confirm("ログアウトしますか？")) return;
+  skipLogoutConfirm = false;
 
   appSessionSeq++;
   try {
@@ -3752,22 +4320,29 @@ logoutButton?.addEventListener("click", async () => {
     if (unsubscribeGameRooms) { unsubscribeGameRooms(); unsubscribeGameRooms = null; }
     if (unsubscribeCurrentGame) { unsubscribeCurrentGame(); unsubscribeCurrentGame = null; }
     if (unsubscribeGameInvites) { unsubscribeGameInvites(); unsubscribeGameInvites = null; }
+//#if WEB
     if (unsubscribeManualRaces) { unsubscribeManualRaces(); unsubscribeManualRaces = null; }
     manualRaces = new Map();
     selectedBetRaceId = null;
     document.getElementById("derbyAdminPanel")?.classList.add("hidden");
+//#endif
     resetAnnouncementsState();
     resetUserManageState();
     transferReset();
-    kakuWinnersReset();
+//#if WEB
+    adminWinnersReset();
+//#endif
     keshiEnrollReset();
     economyAdminReset();
     pendingGameInvites = [];
     gameInvitesInitialized = false;
     if (unsubscribeMyCoins) { unsubscribeMyCoins(); unsubscribeMyCoins = null; }
+//#if WEB
     stopDerbySubscriptions();
     if (unsubscribeMyBetHistory) { unsubscribeMyBetHistory(); unsubscribeMyBetHistory = null; }
+//#endif
     resetNewMessageWatch();
+//#if WEB
     if (raceCountdownTimer) { clearInterval(raceCountdownTimer); raceCountdownTimer = null; }
     derbyReplay = null;
     lastActiveBettingRaceId = null;
@@ -3775,16 +4350,21 @@ logoutButton?.addEventListener("click", async () => {
     liveRaceResult = null;
     lastGenerationAttemptAt = -999;
     currentWinPool = {};
+//#endif
     myCoins = 0;
+//#if WEB
     myAllBets = [];
     betHistoryErrorCode = "";
     myPageStatsShownForUid = "";
+//#endif
     myLatestUserData = null;
     resetLoginBonusState();
     economyBankAmount = "";
+//#if WEB
     cachedPopularityForRaceId = null;
     cachedPopularity = null;
     lastRaceInfoRenderAt = -999;
+//#endif
 
     resetNotifyAnnouncement();
     await unregisterFcmTokenForThisDevice();
@@ -3809,12 +4389,15 @@ async function loadMyPage() {
   if (!currentUser) return;
   if (myName) myName.textContent = username || "ゲスト";
 
+//#if WEB
   /* 馬券の購読がエラーで止まっていたら、マイページを開いたこのときに1回だけ作り直す（自動では繰り返さない） */
   refreshMyBetHistoryWindow({ retryAfterError: true });
   await loadMyPageStats();
+//#endif
   await loadCoinRanking();
 }
 
+//#if WEB
 async function loadMyPageStats() {
   const session = appSessionSeq;
   if (!currentUser || !username) return;
@@ -3880,9 +4463,10 @@ async function loadMyPageStats() {
     renderUnavailable();
   }
 }
+//#endif
 
-/* 「🏆 総資産ランキング」（マイページ／ゆうダービー画面の両方から呼べる共通版）
-   ・自動処理（derby-runner）が作るまとめ rankings/assets を1件読むだけ（users は読まない）。13:00 に作り、9:00〜16:59 は1時間おきに更新する
+/* 「🏆 総資産ランキング」（マイページなどから呼べる共通版）
+   ・自動処理が作るまとめ rankings/assets を1件読むだけ（users は読まない）。13:00 に作り、9:00〜16:59 は1時間おきに更新する
    ・総資産 = 手持ちコイン + 銀行預金 + 保有株の評価額 − 借入残高。全ユーザーが対象・同額は同じ順位
    ・読み込んだものは、9:00〜16:59 は20分、それ以外は次の13:00 の更新まで使い回す（画面を開くたびに読み直さない） */
 async function renderAssetRankingInto(targetEl) {
@@ -3934,6 +4518,7 @@ async function loadCoinRanking() {
   await renderAssetRankingInto(rankingEl);
 }
 
+//#if WEB
 async function loadDerbyCoinRanking() {
   await renderAssetRankingInto(document.getElementById("raceRankingPanel"));
 }
@@ -3991,22 +4576,22 @@ const BET_TYPE_COUNT = { win: 1, place: 1, quinella: 2, trio: 3, trifecta: 3 };
 function getBetTypeName(type) { return BET_TYPE_NAMES[type] || type; }
 function getHorseName(number) { return SAFE_RACE_HORSES.find((h) => h.number === number)?.name || `${number}番`; }
 
-/* ----- 時刻の基準（日本時間 15:02:00）-----
-   ・開催時刻・レースID（YYYY-MM-DD）は、端末のタイムゾーンに関係なく日本時間で計算する
-     （自動開催 derby-runner/run.mjs と同じ基準。日本の端末では以前と同じ結果になる）
+//#endif
+/* ----- 時刻の基準（日本時間）-----
+   ・日付（YYYY-MM-DD）は、端末のタイムゾーンに関係なく日本時間で計算する（サーバーの自動処理と同じ基準）
    ・端末の時計がずれていてもカウントダウンや演出がずれないよう、サーバー（GitHub Pages）の時刻との差を補正する */
 
 const JST_OFFSET_MS = 9 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
-let derbyClockOffsetMs = 0;
+let serverClockOffsetMs = 0;
 
 /* サーバーの時刻に合わせた「今」 */
-function derbyNow() {
-  return new Date(Date.now() + derbyClockOffsetMs);
+function syncedNow() {
+  return new Date(Date.now() + serverClockOffsetMs);
 }
 
 /* サーバーが返す Date ヘッダーとの差を測る（2秒以内の差は補正しない） */
-async function syncDerbyClock() {
+async function syncServerClock() {
   try {
     const sentAt = Date.now();
     const response = await fetch(`./manifest.json?clock=${sentAt}`, { method: "HEAD", cache: "no-store" });
@@ -4015,7 +4600,7 @@ async function syncDerbyClock() {
     if (!Number.isFinite(serverDate)) return;
     /* Date ヘッダーは秒単位なので +500ms、通信の往復の半分を足して推定する */
     const offset = serverDate + 500 + (receivedAt - sentAt) / 2 - receivedAt;
-    derbyClockOffsetMs = Math.abs(offset) > 2000 ? Math.round(offset) : 0;
+    serverClockOffsetMs = Math.abs(offset) > 2000 ? Math.round(offset) : 0;
   } catch (error) {
     console.warn("時刻の確認に失敗（端末の時計を使います）:", error);
   }
@@ -4026,7 +4611,7 @@ function toJstFields(date) {
   return new Date(date.getTime() + JST_OFFSET_MS);
 }
 
-function formatRaceId(date) {
+function formatDateId(date) {
   const jst = toJstFields(date);
   const year = jst.getUTCFullYear();
   const month = String(jst.getUTCMonth() + 1).padStart(2, "0");
@@ -4034,7 +4619,14 @@ function formatRaceId(date) {
   return `${year}-${month}-${day}`;
 }
 
-function getTodayRaceId() { return formatRaceId(derbyNow()); }
+function getTodayDateId() { return formatDateId(syncedNow()); }
+let serverClockTimer = null;
+/* 端末の時計がずれていても日付を正しく出すために、サーバーの時刻との差を、起動時と10分おきに測る */
+function startServerClockSync() {
+  syncServerClock();
+  if (!serverClockTimer) serverClockTimer = setInterval(syncServerClock, 10 * 60 * 1000);
+}
+//#if WEB
 
 /* raceId → 開催時刻（日本時間）。「YYYY-MM-DD」は 15:02、「YYYY-MM-DD-1130」は 11:30 */
 function isMorningRaceId(raceId) {
@@ -4080,13 +4672,13 @@ function getRaceContextsForDay(dayId) {
 
 /* 前日・当日・翌日のレース（開催時刻の早い順） */
 function getRaceContextsAround(now) {
-  return [-1, 0, 1].flatMap((offset) => getRaceContextsForDay(formatRaceId(new Date(now.getTime() + offset * DAY_MS))));
+  return [-1, 0, 1].flatMap((offset) => getRaceContextsForDay(formatDateId(new Date(now.getTime() + offset * DAY_MS))));
 }
 
 /* いま投票を受け付けているレース（開催時刻の早い順）。
    ・自動開催の回は、これまでどおり「締切前のいちばん早い回」の1つだけ（前の回の締切から受付）
    ・手動レースは、管理者が決めた受付開始〜受付終了のあいだだけ */
-function getOpenBettingRaceContexts(now = derbyNow()) {
+function getOpenBettingRaceContexts(now = syncedNow()) {
   const contexts = getRaceContextsAround(now);
   const nextAuto = contexts.find((c) => !c.manual && now < c.closeTime);
   const manualOpen = contexts.filter((c) => c.manual && now >= c.openTime && now < c.closeTime);
@@ -4099,19 +4691,19 @@ let selectedBetRaceId = null;
 /* 投票の対象：受付中のいちばん早いレース（受付中が複数あるときは選んだレース）。
    締切を過ぎたら、その瞬間から次の回（11:30→15:02→翌日11:30）が対象になる
    （1日のどこかの時間帯で投票が完全に止まることがないようにする） */
-function getActiveBettingRaceContext(now = derbyNow()) {
+function getActiveBettingRaceContext(now = syncedNow()) {
   const open = getOpenBettingRaceContexts(now);
   return open.find((c) => c.raceId === selectedBetRaceId) || open[0];
 }
 
 /* 直近に発走した（または、まさに発走中の）レース。演出・結果表示・精算の対象。 */
-function getLiveRaceContext(now = derbyNow()) {
+function getLiveRaceContext(now = syncedNow()) {
   const started = getRaceContextsAround(now).filter((c) => now >= c.raceTime);
   return started[started.length - 1];
 }
 
 /* 次に始まるレース（カウントダウンの対象）。締切ではなく開催時刻で切り替える */
-function getNextRaceStartContext(now = derbyNow()) {
+function getNextRaceStartContext(now = syncedNow()) {
   return getRaceContextsAround(now).find((c) => now < c.raceTime);
 }
 
@@ -4122,7 +4714,7 @@ function formatRaceLabel(raceId) {
 }
 
 /* 右上のカウントダウンの文字（レース中は「レース中」、それ以外は次のレースまでの残り） */
-function getDerbyCountdownText(now = derbyNow()) {
+function getDerbyCountdownText(now = syncedNow()) {
   const live = getLiveRaceContext(now);
   const sinceStart = now.getTime() - live.raceTime.getTime();
   const liveShow = live.raceId === getLiveRaceContext().raceId ? getLiveShow() : null;
@@ -4130,14 +4722,16 @@ function getDerbyCountdownText(now = derbyNow()) {
   if (sinceStart >= 0 && sinceStart < showSeconds * 1000) return "🏇 レース中";
 
   const next = getNextRaceStartContext(now);
-  const dayLabel = next.dayId === formatRaceId(now) ? "本日" : "明日";
+  const dayLabel = next.dayId === formatDateId(now) ? "本日" : "明日";
   return `${dayLabel} ${formatCountdown(next.raceTime.getTime() - now.getTime())}`;
 }
 
+//#endif
 function formatJstHourMinute(date) {
   const jst = toJstFields(date);
   return `${String(jst.getUTCHours()).padStart(2, "0")}:${String(jst.getUTCMinutes()).padStart(2, "0")}`;
 }
+//#if WEB
 
 
 function formatCountdown(ms) {
@@ -4151,6 +4745,7 @@ function formatCountdown(ms) {
 
 /* ----- ゆうcoin残高 ----- */
 
+//#endif
 function updateCoinDisplays(coins) {
   myCoins = coins;
   if (coinBalanceEl) coinBalanceEl.textContent = String(coins);
@@ -4169,7 +4764,7 @@ async function grantStartingCoinsIfNeeded() {
 /* 追加ボーナス500コイン：初期コイン（coins）が付いたあと、まだ受け取っていなければ1回だけ加算する。
    トランザクションの中で bonus500Granted を確かめてから加算するので、
    再読み込み・再ログイン・複数端末から同時に開いても二重には加算されない。
-   （ブラウザで受け取れなかった人の分は、ゆうダービー自動開催（derby-runner）でも同じ条件で配布する） */
+   （ブラウザで受け取れなかった人の分は、サーバーの自動処理でも同じ条件で配布する） */
 let bonusGrantInFlight = false;
 
 async function grantBonusCoinsIfNeeded() {
@@ -4207,12 +4802,14 @@ function listenMyCoins() {
         return;
       }
       myLatestUserData = { ...data, docId: snap.id };
+      askTermsIfNeeded(data);
       updateCoinDisplays(data.coins);
       /* ログインボーナス（1日1回）は、追加ボーナスを受け取ったあとに行う（同じドキュメントへのトランザクションが重なって
          やり直しになり、読み書きが増えないように）。「💰 ゆう経済」の表示も、この購読で受け取った内容を使う（新しい読み取りは無い） */
       if (data.bonus500Granted !== true) grantBonusCoinsIfNeeded();
       else grantLoginBonusIfNeeded(data);
       notifyTheftIfNew(data);
+      notifyFundIfNew(data);
       if (isEconomyViewActive()) renderEconomyView();
       updateAnnouncementUnreadMark();
     },
@@ -4220,6 +4817,7 @@ function listenMyCoins() {
   );
 }
 
+//#if WEB
 /* ----- オッズ（賭けられている金額から計算） ----- */
 
 function computeWinOdds(horseNumber) {
@@ -4604,7 +5202,7 @@ const settleWaitTimers = new Map();
 async function settleMyBets(raceId) {
   const session = appSessionSeq;
   if (!currentUser || !username) return;
-  const waitMs = parseRaceIdToDate(raceId).getTime() + RACE_SETTLE_DELAY_MS - derbyNow().getTime();
+  const waitMs = parseRaceIdToDate(raceId).getTime() + RACE_SETTLE_DELAY_MS - syncedNow().getTime();
   if (waitMs > 0) {
     if (!settleWaitTimers.has(raceId)) settleWaitTimers.set(raceId, setTimeout(() => { settleWaitTimers.delete(raceId); settleMyBets(raceId); }, waitMs + 1000));
     return;
@@ -4661,7 +5259,7 @@ async function catchUpMissedRaces(attempt = 1) {
 
       if (!raceSnap.exists()) {
         const scheduledTime = parseRaceIdToDate(raceId);
-        if (derbyNow() >= scheduledTime) {
+        if (syncedNow() >= scheduledTime) {
           await tryGenerateRaceResult(raceId);
           raceSnap = await getDoc(raceRef);
         }
@@ -4716,10 +5314,10 @@ const BET_QUERY_FALLBACK_CODES = new Set(["failed-precondition"]);
 const BET_STATS_FALLBACK_CODES = new Set(["failed-precondition", "unimplemented"]);
 
 function getRecentBetRaceIds() {
-  const now = derbyNow();
+  const now = syncedNow();
   const ids = new Set();
   for (let d = -1; d < BET_HISTORY_RECENT_DAYS; d++) {
-    const dayId = formatRaceId(new Date(now.getTime() - d * DAY_MS));
+    const dayId = formatDateId(new Date(now.getTime() - d * DAY_MS));
     getRaceContextsForDay(dayId).forEach((c) => ids.add(c.raceId));
   }
   /* 新しいレースを優先して、上限までにする */
@@ -5145,12 +5743,12 @@ function getLiveShow() {
   return liveShowCache.show;
 }
 
-function getLiveElapsedSeconds(now = derbyNow()) {
+function getLiveElapsedSeconds(now = syncedNow()) {
   return (now.getTime() - getLiveRaceContext(now).raceTime.getTime()) / 1000;
 }
 
 /* 全馬がゴールして「レース終了」になったか（それまでは結果・的中表示を出さない） */
-function isLiveRaceResultRevealed(now = derbyNow()) {
+function isLiveRaceResultRevealed(now = syncedNow()) {
   if (!liveRaceResult) return false;
   const show = getLiveShow();
   return getLiveElapsedSeconds(now) >= (show ? show.revealTime : RACE_DURATION_SECONDS);
@@ -5389,7 +5987,7 @@ function drawRaceStageFrame() {
     return;
   }
 
-  const now = derbyNow();
+  const now = syncedNow();
   const liveContext = getLiveRaceContext(now);
   const elapsed = getLiveElapsedSeconds(now);
   const show = getLiveShow();
@@ -5425,7 +6023,7 @@ function drawRaceStageFrame() {
     raceStage.render({ show, t: show.revealTime + 2, myHorses, snapCamera: raceStageSnapCamera });
     setStageOverlay("raceStageBadge", `🏁 ${escapeHTML(formatRaceLabel(liveContext.raceId))} レース終了`);
     setStageOverlay("raceStageTop3", "", false);
-    const dayLabel = next.dayId === formatRaceId(now) ? "本日" : "明日";
+    const dayLabel = next.dayId === formatDateId(now) ? "本日" : "明日";
     setStageOverlay("raceSubtitle", `次のレースは${dayLabel} ${formatJstHourMinute(next.raceTime)} 発走`);
     clearRaceExtras();
   }
@@ -5434,7 +6032,7 @@ function drawRaceStageFrame() {
 
 /* ----- 前回のレースを再生（閲覧専用。結果を読み込むだけで、何も書き込まない） ----- */
 
-function getPreviousRaceForReplay(now = derbyNow()) {
+function getPreviousRaceForReplay(now = syncedNow()) {
   const live = getLiveRaceContext(now);
   const liveId = live.raceId;
   if (liveRaceResult && Array.isArray(liveRaceResult.resultOrder) && isLiveRaceResultRevealed(now)) {
@@ -5593,8 +6191,8 @@ function renderRaceInfo() {
   ensureDerbyLiveStructure();
 
   const activeContext = getActiveBettingRaceContext();
-  const now = derbyNow();
-  const isToday = formatRaceId(now) === activeContext.dayId;
+  const now = syncedNow();
+  const isToday = formatDateId(now) === activeContext.dayId;
 
   const scheduleLine = document.getElementById("raceScheduleLine");
   if (scheduleLine) {
@@ -5772,7 +6370,7 @@ let lastRaceInfoRenderAt = -999;
 function tickDerbyCountdown() {
   refreshDerbySubscriptionsIfNeeded();
 
-  const now = derbyNow();
+  const now = syncedNow();
   const liveContext = getLiveRaceContext(now);
   const elapsed = (now.getTime() - liveContext.raceTime.getTime()) / 1000;
 
@@ -5858,21 +6456,21 @@ let derbyClockSyncTimer = null;
 
 function initializeSafeRace() {
   derbyReplay = null;
-  syncDerbyClock();
-  if (!derbyClockSyncTimer) derbyClockSyncTimer = setInterval(syncDerbyClock, 10 * 60 * 1000);
+  syncServerClock();
+  if (!derbyClockSyncTimer) derbyClockSyncTimer = setInterval(syncServerClock, 10 * 60 * 1000);
   resetBetHorsesSelection();
   updateBetFormEnabled();
   tickDerbyCountdown();
   if (raceCountdownTimer) clearInterval(raceCountdownTimer);
   raceCountdownTimer = setInterval(tickDerbyCountdown, 150);
 }
-
+//#endif
 /* =========================================================
-   管理者（ゆうダービー管理）
+   管理者
    ・管理者は Firebase Authentication の UID だけで判定する（メールアドレスや名前では判定しない）
    ・管理者以外には管理画面・管理ボタンを表示しない
    ・Firestore のルール（firestore.rules）でも同じ UID を確かめていて、
-     管理者以外が手動レースを直接書き換えようとしても拒否される
+     管理者以外が管理用のデータを直接書き換えようとしても拒否される
 ========================================================= */
 
 const ADMIN_UID = "g51wzTvJFsZiYEfre5aDuDckJXY2";
@@ -5883,10 +6481,15 @@ function isAdminUser() {
 
 function updateAdminVisibility() {
   const admin = isAdminUser();
+//#if WEB
   document.getElementById("derbyAdminPanel")?.classList.toggle("hidden", !admin);
+//#endif
   document.getElementById("announcementAdminPanel")?.classList.toggle("hidden", !admin);
   updateUserManageVisibility();
+  loadYurealConfig();
+//#if WEB
   if (admin) renderManualRaceAdminList();
+//#endif
 }
 
 /* =========================================================
@@ -5963,9 +6566,11 @@ async function promptAdminRename(oldName) {
     /* 自分自身の名前を変えたときは、新しい名前で読み込み直す */
     if (targetUid && targetUid === currentUser?.uid) { location.reload(); return; }
     loadCoinRanking();
+//#if WEB
     if (isDerbyViewActive()) loadDerbyCoinRanking();
+//#endif
   } catch (error) {
-    const messages = { USER_NOT_FOUND: "そのユーザーは見つかりませんでした（すでに名前が変わった可能性があります）。", NAME_TAKEN: "その名前はすでに使われています。", NOT_ADMIN: "管理者だけが変更できます。" };
+    const messages = { USER_NOT_FOUND: "そのユーザーは見つかりませんでした（すでに名前が変わった可能性があります）。", NAME_TAKEN: "その名前はすでに使われています。", NOT_ADMIN: "変更する権限がありません。" };
     if (!messages[error.message]) console.error("管理者の名前変更エラー:", error);
     alert(messages[error.message] || "名前の変更に失敗しました。");
     rankingCache = null;
@@ -6018,6 +6623,7 @@ async function checkRenamedByAdmin() {
 
 const ADMIN_ENDPOINT = NOTIFY_ENDPOINT.replace(/\/notify$/, "/admin");
 const ECONOMY_ENDPOINT = NOTIFY_ENDPOINT.replace(/\/notify$/, "/economy");
+//#if WEB
 const ADMIN_PASSWORD_MIN_LENGTH = 8;
 const ADMIN_PASSWORD_MAX_LENGTH = 128;
 
@@ -6042,6 +6648,8 @@ const ADMIN_ASSET_ADJUST_MAX = 10000000;
 
 const ADMIN_ERROR_MESSAGES = {
   invalid_amount: `金額は1〜${ADMIN_COIN_ADJUST_MAX.toLocaleString()}の整数で入力してください。`,
+  invalid_count: "枚数は1〜5枚で指定してください。",
+  invalid_grant_id: "操作の印が正しくありません。もう一度お試しください。",
   insufficient_coins: "残高がマイナスになるため、減らせません。",
   balance_changed: "表示したあとに残高が変わっていました。最新の残高を表示し直したので、もう一度操作してください。",
   balance_too_large: "残高が大きくなりすぎるため、増やせません。",
@@ -6072,7 +6680,9 @@ function describeAdminError(error) {
   const code = error?.code || "";
   if (code === "blocked") {
     const blockers = error.detail?.blockers || [];
+//#if WEB
     if (blockers.includes("unsettled_bets")) return `未精算のゆうダービーの馬券が ${error.detail?.counts?.raceBetsUnsettled || 1} 件あるため、削除できません。精算されてから削除してください。`;
+//#endif
     if (blockers.includes("admin")) return ADMIN_ERROR_MESSAGES.cannot_target_admin;
     return "削除できない理由があります。";
   }
@@ -6083,7 +6693,9 @@ function describeAdminError(error) {
   return `処理できませんでした（${code || "不明なエラー"}）。`;
 }
 
-/* 💰 ゆう経済・🏇 ゆうダービー：本人の操作を Worker（残高・締切・結果・払い戻しをサーバーで検証）に頼む。
+//#endif
+
+/* 💰 ゆう経済：本人の操作を Worker（残高・締切・結果などをサーバーで検証）に頼む。
    ログインしていない・ネットワークエラーのときは code を付けた Error を投げる */
 async function callEconomyApi(action, payload = {}) {
   if (!currentUser || !username) throw economyError("NOT_LOGGED_IN");
@@ -6121,6 +6733,7 @@ async function callAdminApi(action, payload = {}) {
   return json;
 }
 
+//#if WEB
 function updateUserManageVisibility() {
   const admin = isAdminUser();
   userManageTabButton?.classList.toggle("hidden", !admin);
@@ -6138,6 +6751,7 @@ function resetUserManageState() {
   userManageAuthOnlyEl?.classList.add("hidden");
   if (userManageStatusEl) userManageStatusEl.textContent = "";
   userManageTabButton?.classList.add("hidden");
+  yurealAllowed = false; yurealLoadedFor = null; yurealTabButton?.classList.add("hidden");
 }
 
 function formatUmDate(value) {
@@ -6184,7 +6798,9 @@ function umBadges(entry) {
 async function openUserManageView() {
   if (!isAdminUser()) { switchView("chat"); return; }
   transferOpenAdmin();
-  kakuWinnersOpen();
+//#if WEB
+  adminWinnersOpen();
+//#endif
   keshiEnrollOpen();
   economyAdminOpen();
   if (!userManageData && !userManageLoading) await loadUserManageList();
@@ -6311,6 +6927,7 @@ function renderUserManageDetail(info) {
     ["最終ログイン", formatUmDate(Math.max(auth?.lastLoginAt || 0, auth?.lastRefreshAt || 0) || null)],
     ...(info.user ? [["コイン", info.user.coins === null ? "-" : `🪙 ${info.user.coins.toLocaleString()}`]] : []),
     ...(info.user?.nameChangedFrom ? [["前の名前", info.user.nameChangedFrom]] : []),
+    ...(info.user ? [["防犯グッズ", info.user.guards && Object.keys(info.user.guards).length ? Object.entries(info.user.guards).sort().map(([w, g]) => `${w}の週：Lv${g && g.lv}（払った ${g && g.paid}）`).join(" ／ ") : "なし"]] : []),
     ["状態", deleting ? `削除の途中（${info.deletion.failedStep || info.deletion.status}）` : suspended ? `停止中${info.suspended?.reason ? `（${info.suspended.reason}）` : ""}` : "利用中"],
     ...(info.userDocNames.length > 1 ? [["注意", `同じ uid のユーザーデータが ${info.userDocNames.length} 件あります（${info.userDocNames.join("、")}）`]] : [])
   ];
@@ -6336,13 +6953,65 @@ function renderUserManageDetail(info) {
       <p id="umCoinError" class="admin-form-error"></p>
     </section>` : "";
 
-  /* 宝くじの購入の取り消し・全額返金（本人から頼まれたとき。いま販売中の回の分だけ） */
-  const lotteryHtml = hasUserDoc && info.user && !deleting ? `
+//#if WEB
+  /* 確変チケットを1人に渡す（確認のあと Worker に頼む。grantId が同じ操作は、Worker が2回目から何もしない） */
+async function runUserManageKakuTicket(info) {
+  if (userManageBusy) return;
+  const errorEl = document.getElementById("umKakuTicketError");
+  showError(errorEl, "");
+  const count = Number(document.getElementById("umKakuTicketCount")?.value) || 1;
+  if (!confirm(`${info.name} さんに、確変台の予約チケットを ${count} 枚渡しますか？（有効期限：60日）`)) return;
+  info.kakuGrantId = info.kakuGrantId || crypto.randomUUID().replace(/-/g, "");
+  userManageBusy = true;
+  try {
+    const r = await callAdminApi("grantKakuTicket", { uid: info.uid, count, grantId: info.kakuGrantId });
+    info.kakuGrantId = "";
+    showAppToast("👤 ユーザー管理", r.granted ? `${info.name}に、確変台の予約チケットを ${count} 枚渡しました。` : "このチケットは、すでに渡してあります。");
+  } catch (error) {
+    console.error("確変チケットのエラー:", error.code || error.message);
+    showError(errorEl, describeAdminError(error));
+  } finally {
+    userManageBusy = false;
+  }
+}
+//#endif
+
+//#if WEB
+/* 宝くじの購入の取り消し・全額返金（本人から頼まれたとき。いま販売中の回の分だけ） */
+  const extraHtmlA = hasUserDoc && info.user && !deleting ? `
     <section class="um-coins" aria-label="宝くじの取り消し">
       <div class="um-coins-balance">🎟 宝くじ</div>
       <div class="um-coins-row"><button type="button" class="secondary" data-um-lottery-refund>購入を取り消して全額返金…</button></div>
       <p class="um-note">いま販売中の回で、この人が買った宝くじを全部取り消し、全額を返金します（番号は空きに戻ります。抽選が済んだ回は取り消せません）。</p>
       <p id="umLotteryError" class="admin-form-error"></p>
+    </section>` : "";
+
+  /* 確変チケット（1回ぶん）を渡す。使い方・期限（60日）は、ゆう番くじ D賞と同じ */
+  const extraHtmlB = hasUserDoc && info.user && !deleting ? `
+    <section class="um-coins" aria-label="確変チケットを渡す">
+      <div class="um-coins-balance">🌈 確変チケット</div>
+      <div class="um-coins-row">
+        <select id="umKakuTicketCount" aria-label="渡す枚数">${[1, 2, 3, 4, 5].map((n) => `<option value="${n}">${n}枚</option>`).join("")}</select>
+        <button type="button" data-um-kaku-ticket>確変台の予約チケットを渡す</button>
+      </div>
+      <p class="um-note">1枚で、確変台の枠を1回、予約できます（有効期限：渡してから60日）。ゆうマートでは売れません。</p>
+      <p id="umKakuTicketError" class="admin-form-error"></p>
+    </section>` : "";
+//#else
+//@   const extraHtmlA = "";
+//@   const extraHtmlB = "";
+//#endif
+
+  /* ⭐ サポーター：お金なしで、サポーターにする／やめさせる（管理者だけ） */
+  const supporterHtml = info.userDocNames.length >= 1 && !deleting ? `
+    <section class="um-coins" aria-label="サポーター">
+      <div class="um-coins-balance">⭐ ゆうChat サポーター <b id="umSupporterState">…</b></div>
+      <div class="um-coins-row">
+        <button type="button" data-um-supporter="on">サポーターにする</button>
+        <button type="button" data-um-supporter="off">サポーターをやめさせる</button>
+      </div>
+      <p class="um-note">課金なしで、この人をサポーターにします（名前の横のマーク・色・背景・先行などの特典がつきます）。最初の1か月に加えた人は「初期サポーター」になります。${info.userDocNames.length > 1 ? "この人は、同じログインで名前が2つ以上あります。サポーターはログインごとなので、どの名前でもサポーターになります。" : ""}</p>
+      <p id="umSupporterError" class="admin-form-error"></p>
     </section>` : "";
 
   /* 総資産の増減（内訳は開いたときに Worker から読む） */
@@ -6363,7 +7032,9 @@ function renderUserManageDetail(info) {
     <h3>👤 ${escapeHTML(info.name || "ログイン情報だけのアカウント")}</h3>
     <dl class="um-detail">${rows.map(([k, v]) => `<dt>${escapeHTML(k)}</dt><dd>${escapeHTML(v)}</dd>`).join("")}</dl>
     ${coinHtml}
-    ${lotteryHtml}
+    ${extraHtmlA}
+    ${extraHtmlB}
+    ${supporterHtml}
     ${assetHtml}
     ${info.isAdmin ? `<p class="um-note">管理者のアカウントは停止・削除できません。</p>` : `<p class="um-note">サブアカウントかどうか確信がないときは、まず「停止」を使ってください（あとで解除できます）。完全削除は取り消せません。</p>`}
     <div class="um-actions">${buttons.join("")}</div>
@@ -6375,9 +7046,38 @@ function renderUserManageDetail(info) {
   modalEl.querySelector('[data-um-action="delete"]')?.addEventListener("click", () => renderUserManageDelete(info));
   modalEl.querySelector('[data-um-action="deleteAuthOnly"]')?.addEventListener("click", () => renderUserManageDeleteAuthOnly(info));
   modalEl.querySelectorAll("[data-um-coin]").forEach((button) => button.addEventListener("click", () => runUserManageAdjustCoins(info, button.dataset.umCoin)));
+//#if WEB
   modalEl.querySelector("[data-um-lottery-refund]")?.addEventListener("click", () => runUserManageLotteryRefund(info));
+  modalEl.querySelector("[data-um-kaku-ticket]")?.addEventListener("click", () => runUserManageKakuTicket(info));
+//#endif
+  modalEl.querySelectorAll("[data-um-supporter]").forEach((button) => button.addEventListener("click", () => runUserManageSupporter(info, button.dataset.umSupporter === "on")));
+  if (supporterHtml) loadUserManageSupporter(info);
   modalEl.querySelectorAll("[data-um-asset]").forEach((button) => button.addEventListener("click", () => previewUserManageAssets(info, button.dataset.umAsset)));
   if (assetHtml) loadUserManageAssets(info);
+}
+
+/* ⭐ サポーターの状態を読む／切り替える（管理者） */
+async function loadUserManageSupporter(info) {
+  const el = modalEl?.querySelector("#umSupporterState");
+  if (!el) return;
+  try {
+    const r = await callAdminApi("supporterList");
+    const mine = (r.supporters || []).find((x) => x.uid === info.uid);
+    if (el.isConnected) el.textContent = mine ? `サポーター${mine.early ? "（初期）" : ""}・${mine.source === "admin" ? "管理者が付与" : "課金"}` : "なし";
+  } catch (error) { if (el.isConnected) el.textContent = "読み込めませんでした"; }
+}
+async function runUserManageSupporter(info, on) {
+  const errorEl = modalEl?.querySelector("#umSupporterError");
+  if (errorEl) errorEl.textContent = "";
+  if (!confirm(on ? `${info.name} さんを、課金なしでサポーターにします。よろしいですか？` : `${info.name} さんのサポーターをやめさせます。よろしいですか？`)) return;
+  modalEl?.querySelectorAll("[data-um-supporter]").forEach((b) => { b.disabled = true; });
+  try {
+    await callAdminApi("supporterSet", { uid: info.uid, on });
+    await loadUserManageSupporter(info);
+  } catch (error) {
+    if (errorEl) errorEl.textContent = describeAdminError(error);
+  }
+  modalEl?.querySelectorAll("[data-um-supporter]").forEach((b) => { b.disabled = false; });
 }
 
 /* ----- 総資産（手持ちコイン + 預金 + 保有株の評価額 − 借入）の内訳・増減 -----
@@ -6557,6 +7257,7 @@ async function runUserManageAdjustCoins(info, direction) {
   }
 }
 
+//#if WEB
 /* 宝くじの購入の取り消し・全額返金：まず何枚・いくらかを Worker に確かめて、確認してから実行する */
 async function runUserManageLotteryRefund(info) {
   if (userManageBusy) return;
@@ -6580,6 +7281,7 @@ async function runUserManageLotteryRefund(info) {
     userManageBusy = false;
   }
 }
+//#endif
 
 /* 読み間違えにくい文字だけで、ランダムなパスワードを作る */
 function generateAdminPassword(length = 12) {
@@ -6704,14 +7406,18 @@ function describeDeletionPlan(plan) {
     : g.action === "delete"
       ? `<li class="del">グループ「${escapeHTML(g.name)}」：ほかにメンバーがいないので、グループとそのメッセージを削除</li>`
       : `<li class="change">グループ「${escapeHTML(g.name)}」：メンバーから外す</li>`).join("");
+//#if WEB
+  const betLines = `${line("ゆうダービーの精算済みの馬券（削除）", c.raceBetsSettled)}${c.raceBetsUnsettled ? line("ゆうダービーの未精算の馬券（あるため削除できません）", c.raceBetsUnsettled, "block") : ""}`;
+//#else
+//@   const betLines = "";
+//#endif
   return `
     <ul class="um-plan">
       ${line("1対1のメッセージ（削除）", c.friendMessages)}
       ${line("フレンド関係（削除）", c.friends)}
       ${groupLines}
       ${line("グループで送ったメッセージ（残す）", c.groupMessagesKept, "keep")}
-      ${line("ゆうダービーの精算済みの馬券（削除）", c.raceBetsSettled)}
-      ${c.raceBetsUnsettled ? line("ゆうダービーの未精算の馬券（あるため削除できません）", c.raceBetsUnsettled, "block") : ""}
+      ${betLines}
       ${c.gameRoomsDelete + c.gameRoomsLeave ? line("ゲームルーム（作ったものは削除・参加中は退出）", c.gameRoomsDelete + c.gameRoomsLeave, "change") : ""}
       ${c.gameInvites + c.gameRoomOwners ? line("ゲームの招待・ルームの記録（削除）", c.gameInvites + c.gameRoomOwners) : ""}
       ${c.fcmTokens ? line("通知を受け取る端末の登録（削除）", c.fcmTokens) : ""}
@@ -6802,13 +7508,18 @@ function renderUserManageDeleteAuthOnly(info) {
   });
 }
 
-document.getElementById("userManageRefreshButton")?.addEventListener("click", () => { loadUserManageList(); transferOpenAdmin(); kakuWinnersOpen(); });
+document.getElementById("userManageRefreshButton")?.addEventListener("click", () => { loadUserManageList(); transferOpenAdmin(); adminWinnersOpen(); });
 userManageSearchInput?.addEventListener("input", renderUserManageList);
 userManageSortSelect?.addEventListener("change", renderUserManageList);
 userManageView?.addEventListener("click", (event) => {
   const item = event.target.closest("[data-um-uid]");
   if (item) openUserManageDetail(item.dataset.umUid);
 });
+//#else
+//@ function updateUserManageVisibility() {}
+//@ function resetUserManageState() {}
+//@ function openUserManageView() {}
+//#endif
 
 
 function toDateValue(value) {
@@ -6828,7 +7539,7 @@ function parseJstDateTimeInput(dateText, timeText) {
   if (mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59) return null;
   const date = new Date(Date.UTC(y, mo - 1, d, h, mi, 0, 0) - JST_OFFSET_MS);
   /* 2/30 などの存在しない日付は弾く */
-  if (formatRaceId(date) !== `${dm[1]}-${dm[2]}-${dm[3]}`) return null;
+  if (formatDateId(date) !== `${dm[1]}-${dm[2]}-${dm[3]}`) return null;
   return date;
 }
 
@@ -6838,12 +7549,13 @@ function formatJstDateTime(date) {
   return `${jst.getUTCMonth() + 1}/${jst.getUTCDate()} ${formatJstHourMinute(date)}`;
 }
 
+//#if WEB
 /* ----- ゆうダービー：手動レース（特別レース） ----- */
 
 function listenManualRaces() {
   startAdminListsRefresh();
   if (unsubscribeManualRaces) { unsubscribeManualRaces(); unsubscribeManualRaces = null; }
-  const since = new Date(derbyNow().getTime() - 2 * DAY_MS);
+  const since = new Date(syncedNow().getTime() - 2 * DAY_MS);
   unsubscribeManualRaces = onSnapshot(
     query(collection(db, "derbyManualRaces"), where("raceAt", ">=", since)),
     (snap) => {
@@ -6866,7 +7578,7 @@ function listenManualRaces() {
   );
 }
 
-function getManualRaceStatusText(race, now = derbyNow()) {
+function getManualRaceStatusText(race, now = syncedNow()) {
   if (race.status === "cancelled") return "キャンセル済み";
   if (now < race.openTime) return "受付前";
   if (now < race.closeTime) return "投票受付中";
@@ -6877,7 +7589,7 @@ function getManualRaceStatusText(race, now = derbyNow()) {
 function renderManualRaceAdminList() {
   const el = document.getElementById("manualRaceAdminList");
   if (!el || !isAdminUser()) return;
-  const now = derbyNow();
+  const now = syncedNow();
   const races = [...manualRaces.values()].sort((a, b) => b.raceTime - a.raceTime);
   if (races.length === 0) {
     el.innerHTML = `<div class="empty-state">まだ手動レースはありません</div>`;
@@ -6903,8 +7615,8 @@ function validateManualRaceInput(dateText, openText, closeText, startText) {
   const openTime = parseJstDateTimeInput(dateText, openText);
   const closeTime = parseJstDateTimeInput(dateText, closeText);
   if (!raceTime || !openTime || !closeTime) return { error: "開催日と時刻を正しく入力してください。" };
-  const now = derbyNow();
-  if (dateText < formatRaceId(now)) return { error: "開催日が過去の日付です。" };
+  const now = syncedNow();
+  if (dateText < formatDateId(now)) return { error: "開催日が過去の日付です。" };
   if (raceTime <= now) return { error: "レース開催の日時が過去です。" };
   if (openTime >= closeTime) return { error: "投票受付開始は、投票受付終了より前の時刻にしてください。" };
   if (closeTime >= raceTime) return { error: "投票受付終了は、レース開催より前の時刻にしてください。" };
@@ -6979,7 +7691,7 @@ document.getElementById("manualRaceAdminList")?.addEventListener("click", async 
       const snap = await transaction.get(ref);
       if (!snap.exists() || snap.data().status === "cancelled") throw new Error("ALREADY_CANCELLED");
       if (Number(snap.data().betCount || 0) > 0) throw new Error("HAS_BETS");
-      if (derbyNow() >= toDateValue(snap.data().raceAt)) throw new Error("ALREADY_STARTED");
+      if (syncedNow() >= toDateValue(snap.data().raceAt)) throw new Error("ALREADY_STARTED");
       transaction.update(ref, { status: "cancelled", cancelledAt: serverTimestamp(), cancelledByUid: currentUser.uid });
     });
     showAppToast("🏇 ゆうダービー管理", `${formatRaceLabel(raceId)} のレースをキャンセルしました`);
@@ -6999,7 +7711,7 @@ function renderBetRaceSelect() {
   const select = document.getElementById("betRaceSelect");
   const label = document.getElementById("betRaceLabel");
   if (!select) return;
-  const now = derbyNow();
+  const now = syncedNow();
   const open = getOpenBettingRaceContexts(now);
   const active = getActiveBettingRaceContext(now);
   const multiple = open.length > 1;
@@ -7009,7 +7721,7 @@ function renderBetRaceSelect() {
   if (select.dataset.key !== key) {
     select.dataset.key = key;
     select.innerHTML = open.map((c) => {
-      const day = c.dayId === formatRaceId(now) ? "本日" : (c.raceTime > now ? "明日" : "");
+      const day = c.dayId === formatDateId(now) ? "本日" : (c.raceTime > now ? "明日" : "");
       return `<option value="${escapeHTML(c.raceId)}">${escapeHTML(`${day} ${formatJstHourMinute(c.raceTime)}${c.manual ? " 特別レース" : ""}（締切 ${formatJstHourMinute(c.closeTime)}）`)}</option>`;
     }).join("");
   }
@@ -7028,10 +7740,10 @@ document.getElementById("betRaceSelect")?.addEventListener("change", (event) => 
 function renderUpcomingRacesLine() {
   const el = document.getElementById("raceUpcomingLine");
   if (!el) return;
-  const now = derbyNow();
+  const now = syncedNow();
   const upcoming = getRaceContextsAround(now).filter((c) => c.raceTime > now).slice(0, 4);
   const text = upcoming.map((c) => {
-    const day = c.dayId === formatRaceId(now) ? "本日" : "明日";
+    const day = c.dayId === formatDateId(now) ? "本日" : "明日";
     return `${day} ${formatJstHourMinute(c.raceTime)}${c.manual ? `（特別・受付 ${formatJstHourMinute(c.openTime)}〜${formatJstHourMinute(c.closeTime)}）` : ""}`;
   }).join(" ／ ");
   const html = text ? `今後のレース：${escapeHTML(text)}` : "";
@@ -7048,6 +7760,7 @@ function startAdminListsRefresh() {
     if (derbyView?.classList.contains("active")) renderManualRaceAdminList();
   }, 15000);
 }
+//#endif
 
 /* =========================================================
    📢 お知らせ
@@ -7077,9 +7790,20 @@ function normalizeAnnouncement(snap) {
     body: String(data.body || ""),
     createdAt: toDateValue(data.createdAt),
     updatedAt: toDateValue(data.updatedAt),
-    createdByName: String(data.createdByName || "")
+    createdByName: String(data.createdByName || ""),
+    scope: String(data.scope || "")
   };
 }
+
+/* 「サイトだけ」のお知らせは、アプリ版では表示しない */
+function isShownAnnouncement(a) { return a.scope !== "web"; }
+//#if WEB
+/* 公開するお知らせが、賭けに関係する話のときは「サイトだけ」の印を付ける（サーバーの isWebOnlyAnnouncement と同じ言葉） */
+const WEB_ONLY_ANNOUNCE_WORDS = /ダービー|競馬|馬券|オッズ|スロット|ゆうスロ|宝くじ|番くじ|くじ|確変|ジャックポット|賭け/i;
+function announcementScopeFields(title, body) { return WEB_ONLY_ANNOUNCE_WORDS.test(`${title}\n${body}`) ? { scope: "web" } : {}; }
+//#else
+//@ function announcementScopeFields() { return {}; }
+//#endif
 
 function getAnnouncementReadAt() {
   const stored = toDateValue(myLatestUserData?.lastAnnouncementReadAt);
@@ -7103,9 +7827,9 @@ function updateAnnouncementUnreadMark() {
 async function checkLatestAnnouncement() {
   const session = appSessionSeq;
   try {
-    const snap = await getDocs(query(collection(db, "announcements"), orderBy("createdAt", "desc"), limit(1)));
+    const snap = await getDocs(query(collection(db, "announcements"), orderBy("createdAt", "desc"), limit(5)));
     if (session !== appSessionSeq) return;
-    latestAnnouncementAt = snap.empty ? null : normalizeAnnouncement(snap.docs[0]).createdAt;
+    latestAnnouncementAt = snap.docs.map(normalizeAnnouncement).find(isShownAnnouncement)?.createdAt || null;
     updateAnnouncementUnreadMark();
   } catch (error) {
     console.error("お知らせの確認エラー:", error);
@@ -7118,7 +7842,7 @@ function openAnnouncementsView() {
   unsubscribeAnnouncements = onSnapshot(
     query(collection(db, "announcements"), orderBy("createdAt", "desc"), limit(ANNOUNCEMENT_LIST_LIMIT)),
     (snap) => {
-      announcements = snap.docs.map(normalizeAnnouncement).filter((a) => a.createdAt);
+      announcements = snap.docs.map(normalizeAnnouncement).filter((a) => a.createdAt && isShownAnnouncement(a));
       latestAnnouncementAt = announcements[0]?.createdAt || null;
       updateAnnouncementUnreadMark();
       renderAnnouncements();
@@ -7268,12 +7992,12 @@ document.getElementById("announcementForm")?.addEventListener("submit", async (e
   if (button) button.disabled = true;
   try {
     if (editingAnnouncementId) {
-      await updateDoc(doc(db, "announcements", editingAnnouncementId), { title, body, updatedAt: serverTimestamp() });
+      await updateDoc(doc(db, "announcements", editingAnnouncementId), { title, body, ...announcementScopeFields(title, body), updatedAt: serverTimestamp() });
     } else {
       /* ID は Firestore の自動ID（端末側で作る・衝突しない） */
       const ref = doc(collection(db, "announcements"));
       await setDoc(ref, {
-        title, body,
+        title, body, ...announcementScopeFields(title, body),
         createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
         createdByUid: currentUser.uid, createdByName: username || ""
       });
@@ -7300,6 +8024,18 @@ async function notifyNewAnnouncementToAll(announcementId) {
 }
 
 document.getElementById("announcementEditCancelButton")?.addEventListener("click", resetAnnouncementForm);
+//#if WEB
+document.getElementById("announcementTagButton")?.addEventListener("click", async (event) => {
+  const button = event.currentTarget, errorEl = document.getElementById("announcementFormError");
+  button.disabled = true;
+  try {
+    const result = await callAdminApi("tagAnnouncements");
+    if (errorEl) errorEl.textContent = `${result.tagged ?? 0} 件を「サイトだけ」にしました（全${result.total ?? 0}件）。`;
+  } catch (error) {
+    if (errorEl) errorEl.textContent = "できませんでした。もう一度お試しください。";
+  } finally { button.disabled = false; }
+});
+//#endif
 
 document.getElementById("announcementAdminList")?.addEventListener("click", async (event) => {
   if (!isAdminUser()) return;
@@ -7338,6 +8074,7 @@ function getGameTypeName(type) {
   if (type === "shogi") return "将棋";
   if (type === "yacht") return "ヨット";
   if (type === "keshi") return "消しバト";
+  if (type === "billiards") return "ビリヤード";
   return "ゲーム";
 }
 
@@ -7348,14 +8085,14 @@ function getMaxGamePlayers(type) {
 
 /* =========================================================
    ゲームの緊急メンテナンス
-   ・DAIFUGO_MAINTENANCE が true の間、大富豪は「新しいルーム作成・参加・ゲーム開始・カードを出す／パス・ルール変更」ができない
+   ・（2026-11 に解除済み）DAIFUGO_MAINTENANCE が true の間、大富豪は「新しいルーム作成・参加・ゲーム開始・カードを出す／パス・ルール変更」ができない
      （画面の表示だけでなく、それぞれの処理の入口でも止める）
    ・すでにあるルームと対局のデータ・履歴は消さない。参加中の人はルームを開いて「ルームを閉じる」（退出）だけできる
    ・オセロ・将棋・チャットなど、ほかの機能には影響しない
    ・メンテナンスを終えるときは DAIFUGO_MAINTENANCE を false にする
 ========================================================= */
 
-const DAIFUGO_MAINTENANCE = true;
+const DAIFUGO_MAINTENANCE = false;
 
 function isGameUnderMaintenance(type) {
   return DAIFUGO_MAINTENANCE && type === "daifugo";
@@ -7475,12 +8212,11 @@ function loadGameRooms() {
   if (unsubscribeGameRooms) { unsubscribeGameRooms(); unsubscribeGameRooms = null; }
   if (!currentUser) return;
 
-  const parts = { recent: null, mine: null };
+  /* 知らない人のルームは出さない（ルーム番号を入れた人だけが入れる）。見えるのは、自分が入っているルームだけ */
+  const parts = { mine: null };
   const update = () => {
-    if (!parts.recent || !parts.mine) return;
-    const merged = new Map();
-    [...parts.recent, ...parts.mine].forEach((room) => merged.set(room.id, room));
-    latestGameRooms = [...merged.values()].sort((a, b) => timestampMillis(b.createdAt) - timestampMillis(a.createdAt));
+    if (!parts.mine) return;
+    latestGameRooms = [...parts.mine].sort((a, b) => timestampMillis(b.createdAt) - timestampMillis(a.createdAt));
     renderGameRooms(latestGameRooms);
   };
   const onError = (error) => {
@@ -7490,7 +8226,6 @@ function loadGameRooms() {
   const toRooms = (snapshot) => snapshot.docs.map((item) => ({ id: item.id, ...item.data() }));
 
   const unsubscribers = [
-    onSnapshot(query(collection(db, "gameRooms"), orderBy("createdAt", "desc"), limit(GAME_ROOM_LIST_LIMIT)), (snapshot) => { parts.recent = toRooms(snapshot); update(); }, onError),
     onSnapshot(query(collection(db, "gameRooms"), where("memberUids", "array-contains", currentUser.uid)), (snapshot) => { parts.mine = toRooms(snapshot); update(); }, onError)
   ];
   unsubscribeGameRooms = () => unsubscribers.forEach((u) => u());
@@ -7533,7 +8268,7 @@ function renderGameRooms(allRooms) {
   const rooms = (allRooms || []).filter((room) => room.gameType === currentGameType);
 
   if (rooms.length === 0) {
-    gameRoomsEl.innerHTML = `<div class="empty-state">参加できる${escapeHTML(getGameTypeName(currentGameType))}のルームはありません</div>`;
+    gameRoomsEl.innerHTML = `<div class="empty-state">${escapeHTML(getGameTypeName(currentGameType))}のルームはありません。ルームを作るか、友達から聞いた「ルーム番号」を入れて参加しよう</div>`;
     return;
   }
 
@@ -7544,6 +8279,7 @@ function renderGameRooms(allRooms) {
     card.innerHTML = `
       <div class="room-title">${escapeHTML(getGameTypeName(room.gameType))}</div>
       <div class="room-owner">作成者：${escapeHTML(room.owner || "不明")}</div>
+      ${room.roomCode ? `<div class="room-code">ルーム番号：<b>${escapeHTML(room.roomCode)}</b>（友達に教えると、入れます）</div>` : ""}
       <div class="room-members">参加者 ${members.length}/${getMaxGamePlayers(room.gameType)}人</div>
       <div class="room-status">${room.status === "playing" ? "プレイ中" : "参加者募集中"}</div>`;
 
@@ -7585,6 +8321,10 @@ createGameRoomButton?.addEventListener("click", async () => {
   const type = currentGameType || "daifugo";
   if (isGameUnderMaintenance(type)) return alert(GAME_MAINTENANCE_ALERT);
   const gameName = getGameTypeName(type);
+  if (type === "billiards") {   // 公開前は、最上位管理者だけがルームを作れる
+    const cfg = await callYuslotApi("config").catch(() => null);
+    if (!cfg || !cfg.billiardsAllowed) return alert("ビリヤードは、いま準備中です。");
+  }
   /* 自分はもう抜けているのに残っている、自分が作ったルームは、先に閉じる（作成者が抜けたルームは、本来は残らない） */
   await Promise.all(latestGameRooms.filter((room) => isMyOrphanRoom(room, type)).map((room) => deleteDoc(doc(db, "gameRooms", room.id)).catch((error) => console.error("残っていたルームの片づけエラー:", error))));
   const existing = latestGameRooms.find((room) => isMyOpenRoom(room, type));
@@ -7600,7 +8340,17 @@ createGameRoomButton?.addEventListener("click", async () => {
 
     const roomRef = doc(collection(db, "gameRooms"));
     const lockRef = doc(db, "gameRoomOwners", `${currentUser.uid}_${type}`);
-    await runTransaction(db, async (transaction) => {
+    let roomCode = "";
+    for (let attempt = 0; attempt < 8; attempt++) {   // 5桁の番号が、ほかのルームとかぶったら、番号を変えてやり直す
+      roomCode = String(Math.floor(Math.random() * 100000)).padStart(5, "0");
+      try {
+        await runTransaction(db, async (transaction) => {
+      const codeRef = doc(db, "gameRoomCodes", roomCode);
+      const codeSnap = await transaction.get(codeRef);   // 読み取りは、書き込みより先にする
+      if (codeSnap.exists()) {
+        const holder = await transaction.get(doc(db, "gameRooms", String(codeSnap.data().roomId || "none")));
+        if (holder.exists()) throw new Error("CODE_TAKEN");
+      }
       const lockSnap = await transaction.get(lockRef);
       const previousRoomId = lockSnap.exists() ? lockSnap.data().roomId : null;
       if (previousRoomId) {
@@ -7620,12 +8370,19 @@ createGameRoomButton?.addEventListener("click", async () => {
         maxPlayers: getMaxGamePlayers(type),
         status: "waiting",
         gameState: gameStateToFirestore(type, createInitialGameState(type)),
+        roomCode,
         ...(type === "daifugo" ? { rules: { ...DAIFUGO_DEFAULT_RULES } } : {}),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp()
       });
       transaction.set(lockRef, { uid: currentUser.uid, gameType: type, roomId: roomRef.id, updatedAt: serverTimestamp() });
-    });
+      transaction.set(codeRef, { roomId: roomRef.id, ownerUid: currentUser.uid, gameType: type, createdAt: serverTimestamp() });
+        });
+        break;
+      } catch (error) {
+        if (error.message !== "CODE_TAKEN" || attempt === 7) throw error;
+      }
+    }
 
     joinGameRoom({ id: roomRef.id, gameType: type, members: [username], memberUids: [currentUser.uid] });
   } catch (error) {
@@ -7637,6 +8394,24 @@ createGameRoomButton?.addEventListener("click", async () => {
     alert(`ゲームルームを作成できませんでした。（${gameName} / ${error.code || error.message || "不明なエラー"}）`);
   } finally {
     createGameRoomButton.disabled = false;
+  }
+});
+
+/* ルーム番号（5桁）で参加する。番号を知っている人だけが入れる（一覧では、他人のルームは見えない） */
+document.getElementById("joinByCodeButton")?.addEventListener("click", async () => {
+  const input = document.getElementById("roomCodeInput");
+  const code = String(input?.value || "").normalize("NFKC").replace(/\D/g, "");
+  if (!/^\d{5}$/.test(code)) { alert("ルーム番号は、5桁の数字です。"); return; }
+  if (!currentUser || !username) return;
+  try {
+    const codeSnap = await getDoc(doc(db, "gameRoomCodes", code));
+    const roomId = codeSnap.exists() ? String(codeSnap.data().roomId || "") : "";
+    const roomSnap = roomId ? await getDoc(doc(db, "gameRooms", roomId)) : null;
+    if (!roomSnap || !roomSnap.exists() || roomSnap.data().roomCode !== code) { alert("その番号のルームは見つかりません。番号を確かめてください。"); return; }
+    if (await joinGameRoom({ id: roomSnap.id, ...roomSnap.data() })) { if (input) input.value = ""; }
+  } catch (error) {
+    console.error("ルーム番号で参加エラー:", error);
+    alert("ルームに入れませんでした。時間をおいて、もう一度お試しください。");
   }
 });
 
@@ -7659,6 +8434,10 @@ function createInitialGameState(type) {
 
 async function joinGameRoom(room) {
   if (!currentUser || !username || !room?.id) return false;
+  if (room.gameType === "billiards") {   // ビリヤードは、ゆうChatサポーター限定（サポーターでない人は、入る前に断る）
+    const cfg = await callYuslotApi("config").catch(() => null);
+    if (!cfg || !cfg.billiardsAllowed) { alert("ビリヤードは、いま準備中です。"); return false; }
+  }
 
   try {
     const roomRef = doc(db, "gameRooms", room.id);
@@ -7686,7 +8465,7 @@ async function joinGameRoom(room) {
       const updateData = { members, memberUids, updatedAt: serverTimestamp() };
 
       /* オセロ・将棋は2人そろった時点で対戦開始（大富豪は開始ボタンで切り替えるので対象外） */
-      const isBoardGame = data.gameType === "othello" || data.gameType === "shogi" || data.gameType === "yacht" || data.gameType === "keshi";
+      const isBoardGame = data.gameType === "othello" || data.gameType === "shogi" || data.gameType === "yacht" || data.gameType === "keshi" || data.gameType === "billiards";
       if (isBoardGame && members.length >= maxPlayers) updateData.status = "playing";
 
       await updateDoc(roomRef, updateData);
@@ -7819,6 +8598,7 @@ function renderCurrentGame(room) {
   if (room.gameType === "daifugo") return renderDaifugoGame(boardEl, room);
   if (room.gameType === "yacht") return renderYachtRoom(boardEl, room, { api: callYuslotApi, uid: currentUser?.uid, esc: escapeHTML });
   if (room.gameType === "keshi") return renderKeshiRoom(boardEl, room, { api: callYuslotApi, uid: currentUser?.uid, esc: escapeHTML });
+  if (room.gameType === "billiards") return renderBilliardsRoom(boardEl, room, { api: callYuslotApi, uid: currentUser?.uid, esc: escapeHTML });
 
   boardEl.innerHTML = `<div class="empty-state">ゲームを準備中です</div>`;
 }
@@ -7830,7 +8610,7 @@ function renderCurrentGame(room) {
    ・参加するときは既存の joinGameRoom() を使う
 ========================================================= */
 
-const INVITABLE_GAME_TYPES = ["othello", "shogi", "yacht", "keshi"];
+const INVITABLE_GAME_TYPES = ["othello", "shogi", "yacht", "keshi", "billiards"];
 
 function canInviteToGameRoom(room) {
   if (!room || !INVITABLE_GAME_TYPES.includes(room.gameType)) return false;
@@ -8161,7 +8941,8 @@ function getOthelloValidMoves(board, color) {
   return moves;
 }
 
-function getOthelloWinner(board) {
+/* 盤が埋まったら枚数の多い方の勝ち。埋まっていなくても、手番の人が置ける場所がなければ「詰み」でその人の負け */
+function getOthelloWinner(board, nextColor) {
   let black = 0, white = 0;
   board.forEach((row) => row.forEach((cell) => {
     if (cell === "black") black++;
@@ -8169,10 +8950,12 @@ function getOthelloWinner(board) {
   }));
 
   const full = board.every((row) => row.every((cell) => cell !== null));
-  const blackMoves = getOthelloValidMoves(board, "black");
-  const whiteMoves = getOthelloValidMoves(board, "white");
-
-  if (!full && (blackMoves.length > 0 || whiteMoves.length > 0)) return null;
+  if (!full) {
+    if (nextColor && getOthelloValidMoves(board, nextColor).length === 0) {
+      return nextColor === "black" ? "white" : "black";
+    }
+    if (getOthelloValidMoves(board, "black").length > 0 || getOthelloValidMoves(board, "white").length > 0) return null;
+  }
   if (black > white) return "black";
   if (white > black) return "white";
   return "draw";
@@ -8206,6 +8989,8 @@ function getOthelloResultSummary(state, room, board) {
     };
   }
 
+  const loserColor = winner === "black" ? "white" : "black";
+  const stuck = black + white < 64 && getOthelloValidMoves(board, loserColor).length === 0;
   const winnerName = names[winner] ? `（${names[winner]}）` : "";
   const winnerLabel = `${colorText[winner] || ""}${winnerName}の勝ち`;
   const margin = diff > 0 ? `・${diff}枚差` : "";
@@ -8214,13 +8999,13 @@ function getOthelloResultSummary(state, room, board) {
     return {
       tone: iWon ? "win" : "lose", black, white, names, myColor, winner, diff,
       headline: iWon ? "🎉 あなたの勝ち！" : "😢 相手の勝ち",
-      detail: iWon ? `${winnerLabel}${diff > 0 ? `・${diff}枚差で勝ちました` : ""}` : `${winnerLabel}${diff > 0 ? `・${diff}枚差で負けました` : ""}`
+      detail: stuck ? (iWon ? "相手は置ける場所がなく詰み。あなたの勝ち" : "置ける場所がなくなり詰み。負けです") : (iWon ? `${winnerLabel}${diff > 0 ? `・${diff}枚差で勝ちました` : ""}` : `${winnerLabel}${diff > 0 ? `・${diff}枚差で負けました` : ""}`)
     };
   }
   return {
     tone: "neutral", black, white, names, myColor, winner, diff,
     headline: `🏆 ${winnerLabel}！`,
-    detail: `${winnerLabel}${margin}`
+    detail: stuck ? `${winnerLabel}（${colorText[loserColor]}は置ける場所がなく詰み）` : `${winnerLabel}${margin}`
   };
 }
 
@@ -8358,16 +9143,9 @@ async function playOthelloMove(room, row, col) {
       newBoard[row][col] = playerColor;
       flips.forEach(([r, c]) => { newBoard[r][c] = playerColor; });
 
-      let nextPlayer = playerColor === "black" ? "white" : "black";
-
-      /* 次の人が置けない場合はさらに手番を回す */
-      if (getOthelloValidMoves(newBoard, nextPlayer).length === 0) {
-        if (getOthelloValidMoves(newBoard, playerColor).length > 0) {
-          nextPlayer = playerColor;
-        }
-      }
-
-      const winner = getOthelloWinner(newBoard);
+      /* 次の人が置けなければ詰み（その人の負け） */
+      const nextPlayer = playerColor === "black" ? "white" : "black";
+      const winner = getOthelloWinner(newBoard, nextPlayer);
 
       transaction.update(roomRef, {
         gameState: gameStateToFirestore("othello", { ...state, board: newBoard, currentPlayer: nextPlayer, started: true, winner }),
@@ -8914,6 +9692,8 @@ function applyDaifugoRules(state) {
   if (!state) return state;
   if (typeof state.revolution !== "boolean") state.revolution = false;
   if (typeof state.elevenBack !== "boolean") state.elevenBack = false;
+  if (!state.pending) state.pending = null;
+  if (state.direction !== 1 && state.direction !== -1) state.direction = 1;
   if (!("lockSuit" in state)) state.lockSuit = null;
   if (!Array.isArray(state.passedPlayers)) state.passedPlayers = [];
   return state;
@@ -8925,12 +9705,18 @@ function applyDaifugoRules(state) {
 
 const DAIFUGO_DEFAULT_RULES = {
   revolution: true, eightCut: true, elevenBack: true, suitLock: true,
-  sequence: true, joker: true, spade3: false, miyakoOchi: false
+  sequence: true, joker: true, spade3: false, miyakoOchi: false,
+  stairRevolution: false, fiveSkip: false, nineReverse: false, noEightFinish: false, noJokerFinish: false,
+  sevenPass: false, tenDiscard: false, qBomber: false
 };
 
 const DAIFUGO_RULE_LABELS = {
   revolution: "革命", eightCut: "8切り", elevenBack: "11バック", suitLock: "しばり",
-  sequence: "階段", joker: "ジョーカー", spade3: "スペ3返し", miyakoOchi: "都落ち"
+  sequence: "階段", joker: "ジョーカー", spade3: "スペ3返し", miyakoOchi: "都落ち",
+  stairRevolution: "階段革命（5枚以上の階段で革命）", fiveSkip: "5スキップ（次の人を飛ばす）", nineReverse: "9リバース（回る向きが逆）",
+  noEightFinish: "8上がり禁止（8で上がれない）", noJokerFinish: "ジョーカー上がり禁止",
+  sevenPass: "7渡し（7を出すと、出した枚数だけ次の人にカードを渡す）", tenDiscard: "10捨て（10を出すと、出した枚数だけ手札を捨てる）",
+  qBomber: "Qボンバー（Qを出すと数字を宣言。ほかの人はその数字を全部捨てる）"
 };
 
 function getDaifugoRules(source) {
@@ -9144,9 +9930,18 @@ function isDaifugoEightCut(cards) {
   return cards.some((c) => !c.isJoker && c.value === 8);
 }
 
-function canPlayDaifugoSelection(selectedCards, game) {
+/* 反則上がり：最後の手札を出して上がるときに、禁止されたカードを含んでいたら出せない */
+function isDaifugoForbiddenFinish(selectedCards, handSize, rules) {
+  if (selectedCards.length !== handSize) return false;
+  if (rules.noEightFinish && isDaifugoEightCut(selectedCards)) return true;
+  if (rules.noJokerFinish && selectedCards.some((c) => c.isJoker)) return true;
+  return false;
+}
+
+function canPlayDaifugoSelection(selectedCards, game, handSize = Infinity) {
   if (!selectedCards.length || !game) return false;
   const rules = getDaifugoRules(game);
+  if (isDaifugoForbiddenFinish(selectedCards, handSize, rules)) return false;
   if (!canUseDaifugoSuitLock(selectedCards, game)) return false;
 
   const type = getDaifugoCombinationType(selectedCards, rules);
@@ -9197,7 +9992,8 @@ function findNextDaifugoPlayer(room, game, fromUid) {
   const fromIndex = memberUids.indexOf(fromUid);
 
   for (let i = 1; i <= memberUids.length; i++) {
-    const idx = (fromIndex + i) % memberUids.length;
+    const step = game.direction === -1 ? -i : i;
+    const idx = (((fromIndex + step) % memberUids.length) + memberUids.length) % memberUids.length;
     const uid = memberUids[idx];
     const player = players.find((p) => p.uid === uid);
     if (player && !player.finished) return uid;
@@ -9209,6 +10005,7 @@ function getDaifugoRuleStatus(game) {
   const status = [];
   if (game.revolution) status.push("🔄 革命");
   if (game.elevenBack) status.push("↩️ 11バック");
+  if (game.direction === -1) status.push("🔁 逆回り");
   if (game.lockSuit) status.push(`🔒 ${game.lockSuit}縛り`);
   return status.length ? status.join("　") : "通常状態";
 }
@@ -9272,6 +10069,53 @@ function buildDaifugoRulesPanel(room) {
   });
 
   panel.appendChild(list);
+  return panel;
+}
+
+/* 7渡し・10捨て・Qボンバーの選択パネル（選ぶのは出した人だけ。ほかの人は待つ） */
+function buildDaifugoPendingPanel(room, game, pending) {
+  const panel = document.createElement("div");
+  panel.className = "daifugo-pending";
+  const owner = (game.players || []).find((p) => p.uid === pending.uid);
+  const mine = pending.uid === currentUser?.uid;
+  const label = { seven: "7渡し", ten: "10捨て", qbomb: "Qボンバー" }[pending.type] || "";
+
+  const title = document.createElement("div");
+  title.className = "daifugo-pending-title";
+  title.textContent = mine ? `✨ ${label}` : `✨ ${owner?.name || "プレイヤー"}さんが ${label} を選んでいます…`;
+  panel.appendChild(title);
+  if (!mine) return panel;
+
+  if (pending.type === "qbomb") {
+    const note = document.createElement("div");
+    note.textContent = "宣言する数字を選んでください（ほかの人はその数字を全部捨てます）";
+    panel.appendChild(note);
+    const grid = document.createElement("div");
+    grid.className = "daifugo-pending-grid";
+    for (let v = 3; v <= 15; v++) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "secondary-button";
+      b.textContent = DAIHUGO_RANK_LABELS[v];
+      b.addEventListener("click", () => resolveDaifugoPending(room.id, { value: v }));
+      grid.appendChild(b);
+    }
+    panel.appendChild(grid);
+    return panel;
+  }
+
+  const note = document.createElement("div");
+  note.textContent = pending.type === "seven"
+    ? `手札から ${pending.count}枚えらんで、次の人に渡します`
+    : `手札から ${pending.count}枚えらんで、捨てます`;
+  panel.appendChild(note);
+  const ok = document.createElement("button");
+  ok.type = "button";
+  ok.className = "primary-button";
+  ok.textContent = `${pending.type === "seven" ? "渡す" : "捨てる"}（${selectedDaifugoCards.length}/${pending.count}枚）`;
+  ok.disabled = selectedDaifugoCards.length !== pending.count;
+  ok.addEventListener("click", () => resolveDaifugoPending(room.id, { cardIds: [...selectedDaifugoCards] }));
+  panel.appendChild(ok);
   return panel;
 }
 
@@ -9353,7 +10197,11 @@ function renderDaifugoGame(container, room) {
   wrapper.appendChild(field);
 
   const myHand = getMyDaifugoHand(room);
-  const isMyTurn = game.currentPlayerUid === currentUser?.uid && !game.winner;
+  const pending = game.pending || null;
+  const pendingMine = Boolean(pending && pending.uid === currentUser?.uid && pending.type !== "qbomb");
+  const isMyTurn = game.currentPlayerUid === currentUser?.uid && !game.winner && !pending;
+
+  if (pending) wrapper.appendChild(buildDaifugoPendingPanel(room, game, pending));
 
   const handTitleRow = document.createElement("div");
   handTitleRow.className = "daifugo-hand-title-row";
@@ -9376,7 +10224,7 @@ function renderDaifugoGame(container, room) {
   myHand.forEach((card) => {
     const isSelected = selectedDaifugoCards.includes(card.id);
     const button = buildDaifugoCardElement(card, isSelected, true);
-    button.disabled = !isMyTurn;
+    button.disabled = !isMyTurn && !pendingMine;
     button.addEventListener("click", () => { toggleDaifugoCard(card.id); renderCurrentGame(room); });
     hand.appendChild(button);
   });
@@ -9424,6 +10272,109 @@ function renderDaifugoGame(container, room) {
   container.appendChild(wrapper);
 }
 
+/* 上がった人の記録（順位・都落ち） */
+function finishDaifugoPlayer(game, players, uid, rules) {
+  const player = players.find((p) => p.uid === uid);
+  if (!player || player.finished) return;
+  const isFirstFinisher = !players.some((p) => p.finished && !p.fallen);
+  player.finished = true;
+  player.rank = getNextDaifugoRank(players);
+
+  /* 都落ち：前回の大富豪以外が最初に上がったら、前回の大富豪はその場で最下位 */
+  if (rules.miyakoOchi && isFirstFinisher && game.previousDaifugoUid && game.previousDaifugoUid !== uid) {
+    const fallenPlayer = players.find((p) => p.uid === game.previousDaifugoUid && !p.finished);
+    if (fallenPlayer) {
+      fallenPlayer.finished = true;
+      fallenPlayer.fallen = true;
+      fallenPlayer.rank = players.length;
+    }
+  }
+}
+
+/* 残りが1人以下になったらゲーム終了 */
+function settleDaifugoEnd(game, players, fallbackUid) {
+  const activePlayers = players.filter((p) => !p.finished);
+  if (activePlayers.length > 1) return false;
+  if (activePlayers.length === 1) {
+    activePlayers[0].finished = true;
+    activePlayers[0].rank = getNextDaifugoRank(players);
+  }
+  game.phase = "finished";
+  game.pending = null;
+  game.winner = players.find((p) => p.rank === 1)?.uid || fallbackUid || null;
+  return true;
+}
+
+/* 出したカードで起きる「あとから選ぶ」ルール（7渡し・10捨て・Qボンバー）。同時なら Q → 7 → 10 の順で1つだけ */
+function getDaifugoPendingAction(selected, handLeft, rules) {
+  const normal = selected.filter((c) => !c.isJoker);
+  if (rules.qBomber && normal.some((c) => c.value === 12)) return { type: "qbomb", count: 0 };
+  const sevens = normal.filter((c) => c.value === 7).length;
+  if (rules.sevenPass && sevens > 0 && handLeft > 0) return { type: "seven", count: Math.min(sevens, handLeft) };
+  const tens = normal.filter((c) => c.value === 10).length;
+  if (rules.tenDiscard && tens > 0 && handLeft > 0) return { type: "ten", count: Math.min(tens, handLeft) };
+  return null;
+}
+
+async function resolveDaifugoPending(roomId, payload) {
+  if (!currentUser) return;
+  const roomRef = doc(db, "gameRooms", roomId);
+
+  try {
+    await runTransaction(db, async (transaction) => {
+      const snapshot = await transaction.get(roomRef);
+      if (!snapshot.exists()) throw new Error("ROOM_NOT_FOUND");
+
+      const room = snapshot.data();
+      const game = applyDaifugoRules(room.gameState);
+      const pending = game?.pending;
+      if (!game || game.phase !== "playing" || !pending || pending.uid !== currentUser.uid) throw new Error("NO_PENDING");
+
+      const rules = getDaifugoRules(game);
+      const hands = game.hands || {};
+      const players = (game.players || []).map((p) => ({ ...p }));
+      game.players = players;
+      const myHand = Array.isArray(hands[currentUser.uid]) ? [...hands[currentUser.uid]] : [];
+
+      if (pending.type === "qbomb") {
+        const value = Number(payload?.value);
+        if (!Number.isInteger(value) || value < 3 || value > 15) throw new Error("BAD_SELECTION");
+        players.forEach((p) => {
+          if (p.finished || p.uid === currentUser.uid) return;
+          hands[p.uid] = (hands[p.uid] || []).filter((c) => c.isJoker || c.value !== value);
+          if (hands[p.uid].length === 0) finishDaifugoPlayer(game, players, p.uid, rules);
+        });
+        game.lastBomb = { by: currentUser.uid, value };
+      } else {
+        const ids = Array.isArray(payload?.cardIds) ? payload.cardIds : [];
+        const chosen = myHand.filter((c) => ids.includes(c.id));
+        if (ids.length !== pending.count || chosen.length !== pending.count) throw new Error("BAD_SELECTION");
+        hands[currentUser.uid] = myHand.filter((c) => !ids.includes(c.id));
+        if (pending.type === "seven") {
+          const toUid = findNextDaifugoPlayer(room, game, currentUser.uid);
+          if (toUid !== currentUser.uid) hands[toUid] = [...(hands[toUid] || []), ...chosen];
+          else hands[currentUser.uid] = [...hands[currentUser.uid], ...chosen];
+        }
+        if (hands[currentUser.uid].length === 0) finishDaifugoPlayer(game, players, currentUser.uid, rules);
+      }
+
+      game.hands = hands;
+      game.pending = null;
+      if (!settleDaifugoEnd(game, players, currentUser.uid)) {
+        const current = players.find((p) => p.uid === game.currentPlayerUid);
+        if (!current || current.finished) game.currentPlayerUid = findNextDaifugoPlayer(room, game, game.currentPlayerUid);
+      }
+
+      transaction.update(roomRef, { gameState: game, updatedAt: serverTimestamp() });
+    });
+    selectedDaifugoCards = [];
+  } catch (error) {
+    console.error("大富豪の選択エラー:", error);
+    if (error.message === "BAD_SELECTION") alert("選び方が正しくありません。");
+    else if (error.message !== "ROOM_NOT_FOUND" && error.message !== "NO_PENDING") alert("処理できませんでした。");
+  }
+}
+
 async function playDaifugoCards(roomId) {
   if (!currentUser) return;
   if (isGameUnderMaintenance("daifugo")) return alert(GAME_MAINTENANCE_ALERT);
@@ -9439,6 +10390,7 @@ async function playDaifugoCards(roomId) {
       const room = snapshot.data();
       const game = applyDaifugoRules(room.gameState);
       if (!game || game.phase !== "playing") throw new Error("GAME_FINISHED");
+      if (game.pending) throw new Error("PENDING");
       if (game.currentPlayerUid !== currentUser.uid) throw new Error("NOT_YOUR_TURN");
 
       const hands = game.hands || {};
@@ -9451,13 +10403,16 @@ async function playDaifugoCards(roomId) {
       const previousCards = Array.isArray(game.lastPlayedCards) ? [...game.lastPlayedCards] : [];
 
       /* 8切りも含めて、出せる組み合わせかを必ず確認する */
-      if (!canPlayDaifugoSelection(selected, game)) {
+      if (!canPlayDaifugoSelection(selected, game, myHand.length)) {
         throw new Error("INVALID_COMBINATION");
       }
 
       const isEightCut = rules.eightCut && isDaifugoEightCut(selected);
       const isSpade3Return = isDaifugoSpade3Return(selected, previousCards, rules);
-      const isRevolution = rules.revolution && selected.length >= 4 && areSameDaifugoValue(selected);
+      const isRevolution = (rules.revolution && selected.length >= 4 && areSameDaifugoValue(selected))
+        || (rules.stairRevolution && selected.length >= 5 && getDaifugoCombinationType(selected, rules) === "sequence");
+      const isFiveSkip = rules.fiveSkip && selected.some((c) => !c.isJoker && c.value === 5);
+      const isNineReverse = rules.nineReverse && selected.some((c) => !c.isJoker && c.value === 9);
       const isElevenBack = rules.elevenBack && selected.some((c) => !c.isJoker && c.value === 11);
 
       hands[currentUser.uid] = myHand.filter((card) => !selectedDaifugoCards.includes(card.id));
@@ -9466,19 +10421,7 @@ async function playDaifugoCards(roomId) {
       const myPlayer = players.find((p) => p.uid === currentUser.uid);
 
       if (hands[currentUser.uid].length === 0 && myPlayer && !myPlayer.finished) {
-        const isFirstFinisher = !players.some((p) => p.finished && !p.fallen);
-        myPlayer.finished = true;
-        myPlayer.rank = getNextDaifugoRank(players);
-
-        /* 都落ち：前回の大富豪以外が最初に上がったら、前回の大富豪はその場で最下位 */
-        if (rules.miyakoOchi && isFirstFinisher && game.previousDaifugoUid && game.previousDaifugoUid !== currentUser.uid) {
-          const fallenPlayer = players.find((p) => p.uid === game.previousDaifugoUid && !p.finished);
-          if (fallenPlayer) {
-            fallenPlayer.finished = true;
-            fallenPlayer.fallen = true;
-            fallenPlayer.rank = players.length;
-          }
-        }
+        finishDaifugoPlayer(game, players, currentUser.uid, rules);
       }
 
       game.hands = hands;
@@ -9488,23 +10431,27 @@ async function playDaifugoCards(roomId) {
 
       if (isRevolution) game.revolution = !game.revolution;
       if (isElevenBack) game.elevenBack = !game.elevenBack;
+      if (isNineReverse) game.direction = game.direction === -1 ? 1 : -1;
       if (rules.suitLock) updateDaifugoLock(game, selected, previousCards);
       else game.lockSuit = null;
 
-      const activePlayers = players.filter((p) => !p.finished);
-      if (activePlayers.length <= 1) {
-        if (activePlayers.length === 1) {
-          activePlayers[0].finished = true;
-          activePlayers[0].rank = getNextDaifugoRank(players);
-        }
-        game.phase = "finished";
-        game.winner = players.find((p) => p.rank === 1)?.uid || myPlayer?.uid || null;
+      if (settleDaifugoEnd(game, players, myPlayer?.uid)) {
       } else if (isEightCut || isSpade3Return) {
         /* 場を流して、出した人からもう一度（上がっていたら次の人） */
         clearDaifugoTable(game);
         game.currentPlayerUid = myPlayer?.finished ? findNextDaifugoPlayer(room, game, currentUser.uid) : currentUser.uid;
       } else {
-        game.currentPlayerUid = findNextDaifugoPlayer(room, game, currentUser.uid);
+        let nextUid = findNextDaifugoPlayer(room, game, currentUser.uid);
+        if (isFiveSkip) nextUid = findNextDaifugoPlayer(room, game, nextUid);
+        /* 全員を飛ばして出した人に戻ってきたら、場を流してもう一度 */
+        if (nextUid === currentUser.uid && !myPlayer?.finished) clearDaifugoTable(game);
+        game.currentPlayerUid = nextUid;
+      }
+
+      /* 7渡し・10捨て・Qボンバー：出した人があとからカードを選ぶ */
+      if (game.phase === "playing" && !myPlayer?.finished) {
+        const action = getDaifugoPendingAction(selected, hands[currentUser.uid].length, rules);
+        if (action) game.pending = { ...action, uid: currentUser.uid };
       }
 
       transaction.update(roomRef, { gameState: game, updatedAt: serverTimestamp() });
@@ -9514,6 +10461,7 @@ async function playDaifugoCards(roomId) {
   } catch (error) {
     console.error("大富豪エラー:", error);
     if (error.message === "NOT_YOUR_TURN") alert("今はあなたの番ではありません。");
+    else if (error.message === "PENDING") alert("先に、7渡し・10捨て・Qボンバーの処理を終えてください。");
     else if (error.message === "INVALID_COMBINATION") alert("そのカードの組み合わせは出せません。");
     else if (error.message === "GAME_FINISHED") alert("このゲームは終了しています。");
     else if (error.message !== "ROOM_NOT_FOUND") alert("カードを出せませんでした。");
@@ -9533,6 +10481,7 @@ async function passDaifugoTurn(roomId) {
       const room = snapshot.data();
       const game = applyDaifugoRules(room.gameState);
       if (!game || game.currentPlayerUid !== currentUser.uid) throw new Error("NOT_YOUR_TURN");
+      if (game.pending) throw new Error("PENDING");
       if (!(game.lastPlayedCards || []).length) throw new Error("CANNOT_PASS");
 
       const players = game.players || [];
@@ -9567,11 +10516,11 @@ async function passDaifugoTurn(roomId) {
    Firestore の使い方（無料枠を圧迫しないように）
    ・自分の銀行・株・ログインボーナスは users/{名前} の bank / stocks / lastLoginBonusDate に持つ。
      画面は、すでに常時購読している自分の users（listenMyCoins）から受け取る（新しい常時購読は作らない）
-   ・株価は market/current、総資産ランキングは rankings/assets の1件ずつ。毎日 13:00 に自動処理（derby-runner）だけが書く。
+   ・株価は market/current、総資産ランキングは rankings/assets の1件ずつ。毎日 13:00 に自動処理（GitHub Actions）だけが書く。
      画面を開いたときに1回読み、次の 13:00 の更新までは読み直さない
    ・売買・預け入れ・引き出し・借入・返済は、自分の users だけを書き換えるトランザクション1回
-   ・株価の更新・利息・返済期限切れの自動返済・ランキングの集計は、ブラウザでは行わない（derby-runner が1日1回）
-   会社・銀行の設定は derby-runner/economy.mjs と同じにすること
+   ・株価の更新・利息・返済期限切れの自動返済・ランキングの集計は、ブラウザでは行わない（GitHub Actions の自動処理が1日1回）
+   会社・銀行の設定は、自動処理（economy.mjs）と同じにすること
 ========================================================= */
 
 const STOCK_COMPANIES = [
@@ -9608,10 +10557,10 @@ function formatEconomyDate(dateText) {
 }
 
 /* いま表示されているべき株価・ランキングの日付（13:00 より前なら前日の分） */
-function expectedEconomyDate(now = derbyNow()) {
+function expectedEconomyDate(now = syncedNow()) {
   const jst = toJstFields(now);
   const beforeUpdate = jst.getUTCHours() < ECONOMY_UPDATE_HOUR;
-  return formatRaceId(beforeUpdate ? new Date(now.getTime() - 24 * 3600 * 1000) : now);
+  return formatDateId(beforeUpdate ? new Date(now.getTime() - 24 * 3600 * 1000) : now);
 }
 
 function economyCacheIsFresh(cache) {
@@ -9623,7 +10572,7 @@ function economyCacheIsFresh(cache) {
 /* 総資産ランキングは 9:00〜16:59 に1時間おきに更新される。その時間帯は20分たったら読み直す（読み取りは1回ぶん）。それ以外は次の13:00 の更新まで使い回す */
 function rankingCacheIsFresh() {
   if (!rankingCache) return false;
-  const hour = toJstFields(derbyNow()).getUTCHours();
+  const hour = toJstFields(syncedNow()).getUTCHours();
   if (hour >= 9 && hour < 17) return Date.now() - rankingCache.fetchedAt < 20 * 60 * 1000;
   return economyCacheIsFresh(rankingCache);
 }
@@ -9694,7 +10643,7 @@ function computeMyAssets(data, market) {
   return { coins, deposit: bank.deposit, stockValue, loan: bank.loan, total: coins + bank.deposit + stockValue - bank.loan };
 }
 
-function isLoanOverdue(bank, now = derbyNow()) {
+function isLoanOverdue(bank, now = syncedNow()) {
   const due = toDateValue(bank.loanDueAt);
   return bank.loan > 0 && (bank.overdue === true || (due && due <= now));
 }
@@ -9711,7 +10660,7 @@ function resetLoginBonusState() {
 }
 
 async function grantLoginBonusIfNeeded(data) {
-  const today = getTodayRaceId();
+  const today = getTodayDateId();
   if (!username || !currentUser || loginBonusInFlight || loginBonusCheckedDate === today) return;
   if (!data || typeof data.coins !== "number" || data.lastLoginBonusDate === today) return;
   loginBonusInFlight = true;
@@ -9803,7 +10752,7 @@ async function openEconomyView() {
   renderEconomyView();
   const session = appSessionSeq;
   try {
-    await Promise.all([loadMarket(), loadAssetRanking()]);
+    await Promise.all([loadMarket(), loadAssetRanking(), loadFundInfo()]);
   } catch (error) {
     if (isInterruptedBySignOut(session)) return;
     console.error("ゆう経済の読み込みエラー:", error);
@@ -9840,7 +10789,7 @@ function renderEconomyView() {
   const bank = normalizeBankData(data.bank);
   const stocks = normalizeStocksData(data.stocks);
   const assets = computeMyAssets(data, market);
-  const now = derbyNow();
+  const now = syncedNow();
   const disabled = economyBusy ? "disabled" : "";
   const ranking = rankingCache?.data;
   const myRank = ranking?.users?.find?.((u) => u.name === username);
@@ -9884,7 +10833,7 @@ function renderEconomyView() {
   } else {
     const canBorrow = assets.coins <= BANK_LOAN_MAX_COINS;
     /* 13:00 の自動返済で完済した場合も、直近（7日以内）の自動返済の結果を表示する（bank.lastAutoRepay。新しい読み取りは無い） */
-    const autoAge = auto?.date ? (Date.parse(`${getTodayRaceId()}T00:00:00Z`) - Date.parse(`${auto.date}T00:00:00Z`)) / 86400000 : null;
+    const autoAge = auto?.date ? (Date.parse(`${getTodayDateId()}T00:00:00Z`) - Date.parse(`${auto.date}T00:00:00Z`)) / 86400000 : null;
     const paidOffNotice = auto && Number(auto.amount) > 0 && autoAge !== null && autoAge >= 0 && autoAge <= 7
       ? `<div class="econ-paid-off" role="status">
           <strong>✅ ${escapeHTML(formatEconomyDate(auto.date))} 13:00に自動返済：${formatCoins(auto.amount)}コイン（預金${formatCoins(auto.fromDeposit)}・手持ち${formatCoins(auto.fromCoins)}）</strong>
@@ -9988,7 +10937,7 @@ function renderEconomyView() {
     </section>`;
 
   /* 🥷 スリ対策（毎週買い直しの防犯グッズ） */
-  const guardHtml = renderGuardCard(data, assets, now);
+  const guardHtml = renderGuardCard(data, assets, now) + renderFundCard(data);
 
   /* 入力中の値・フォーカス・スクロール位置を、描き直しても保つ
      （中身を丸ごと入れ替えるので、Safari などでは新しい入力欄への focus やスクロール領域の作り直しで位置が動くことがある） */
@@ -10022,7 +10971,7 @@ function theftSummaryText(last) {
 }
 
 function renderGuardCard(data, assets, now) {
-  const today = getTodayRaceId();
+  const today = getTodayDateId();
   const thisWeek = weekStartOf(today), nextWeek = nextWeekStartOf(today);
   const dow = new Date(now.getTime() + 9 * 3600000).getUTCDay();
   const canNext = dow === 5 || dow === 6 || dow === 0;
@@ -10047,7 +10996,7 @@ function renderGuardCard(data, assets, now) {
   return `
     <section class="econ-card econ-guard" aria-label="スリ対策">
       <h3>🥷 スリ対策 <small>（毎週買い直し）</small></h3>
-      <p class="econ-note">総資産が ${formatCoins(THEFT_MIN_TOTAL)} コイン以上の人のところに、平日（月〜金）はほぼ毎日、スリ・銀行強盗・株券泥棒が来ます（来る時間はランダム。土日は来ません）。盗まれるのは、手持ち → 預金 → 株の順で、盗まれたものは戻りません。防犯グッズを買うと、泥棒を追い払いやすくなり、盗まれる額も減ります。</p>
+      <p class="econ-note">総資産が ${formatCoins(THEFT_MIN_TOTAL)} コイン以上の人のところに、平日（月〜金）はほぼ毎日、スリ・銀行強盗・株券泥棒が来ます（来る時間はランダム。土日は来ません）。盗まれるのは、手持ち → 預金 → 株の順で、盗まれたものは戻りませんが、ゆう基金にたまり、総資産の少ない人に配られます。防犯グッズを買うと、泥棒を追い払いやすくなり、盗まれる額も減ります。</p>
       ${assets.total >= THEFT_MIN_TOTAL ? `<p class="econ-note"><b>あなたの総資産は対象です。</b></p>` : `<p class="econ-note">いまの総資産は ${formatCoins(assets.total)} コインなので、まだ対象ではありません。</p>`}
       ${beforeSale ? `<p class="econ-note guard-soon"><b>🛒 防犯グッズは、${mdLabel(new Date(THEFT_GUARD_SALE_START_MS + 9 * 3600000).toISOString().slice(0, 10))}（月）から買えます。</b></p>` : ""}
       <div class="guard-status">
@@ -10066,6 +11015,56 @@ function renderGuardCard(data, assets, now) {
     </section>`;
 }
 
+/* ----- 🏦 ゆう基金（スリ・ゆう税でたまったコインを、毎日 9:15 に、総資産の少ない人から順に配る。配るのは Worker。ここは見せるだけ） ----- */
+
+let fundInfoCache = null;   // { at, data }（基金の残りと前回の結果。60 秒だけ使い回す）
+async function loadFundInfo() {
+  if (fundInfoCache && Date.now() - fundInfoCache.at < 60000) return;
+  try { fundInfoCache = { at: Date.now(), data: await callEconomyApi("fundInfo") }; }
+  catch (error) { console.error("ゆう基金の読み込みエラー:", error); }
+}
+
+function renderFundCard(data) {
+  const info = fundInfoCache?.data;
+  const g = data.fundGrant;
+  const age = g?.date ? (Date.parse(`${getTodayDateId()}T00:00:00Z`) - Date.parse(`${g.date}T00:00:00Z`)) / 86400000 : null;
+  const recent = g && Number(g.amount) > 0 && age !== null && age >= 0 && age <= 7 ? g : null;
+  return `
+    <section class="econ-card econ-fund" aria-label="ゆう基金">
+      <h3>🏦 ゆう基金 <small>（毎日 9:15 に配ります）</small></h3>
+      <p class="econ-note">スリで盗まれたコインと、ゆう税で集めたコインは、ゆう基金にたまります。毎日 9:15 に、直近3日以内にログインした人のうち、総資産が少ない下位半分の人へ、少ない人ほど多く、自動で配ります（手持ちコインに入ります）。</p>
+      ${info ? `<div class="guard-status"><div>いまの基金：<b>🪙 ${formatCoins(info.balance)}</b></div>${info.last ? `<div>前回（${mdLabel(info.last.date)}）：<b>${formatCoins(info.last.count)}人</b>に、合計 <b>${formatCoins(info.last.total)}</b> コイン</div>` : ""}</div>` : ""}
+      ${recent ? `<div class="guard-last">🎁 ${mdLabel(recent.date)} に、ゆう基金から <b>${formatCoins(recent.amount)}</b> コインを受け取りました（総資産の少ない方から ${formatCoins(recent.rank)} 番目）</div>` : `<p class="econ-note">最近は、ゆう基金を受け取っていません。</p>`}
+    </section>`;
+}
+
+/* 新しく基金から受け取っていたら、ログインしたとき（開いたとき）に知らせる（端末ごとに、見た日付を覚える） */
+let fundModalShown = false;
+function notifyFundIfNew(data) {
+  const g = data?.fundGrant;
+  if (!g?.date || !(Number(g.amount) > 0) || !username) return;
+  const key = `fundSeen:${username}`;
+  let seen = "";
+  try { seen = localStorage.getItem(key) || ""; } catch { /* 覚えられなくても動く */ }
+  if (seen === g.date) return;
+  try { localStorage.setItem(key, g.date); } catch { /* 同上 */ }
+  const age = (Date.parse(`${getTodayDateId()}T00:00:00Z`) - Date.parse(`${g.date}T00:00:00Z`)) / 86400000;
+  if (age > 2 || fundModalShown) return;
+  fundModalShown = true;
+  const overlay = document.createElement("div");
+  overlay.className = "theft-modal";
+  overlay.innerHTML = `<div class="theft-card safe">
+      <div class="theft-emoji">🎁</div>
+      <div class="theft-title">ゆう基金から届きました</div>
+      <div class="theft-body"><b>${formatCoins(g.amount)}</b> コインが、手持ちに入りました。<br>（総資産の少ない人から順に、毎日 9:15 に配っています）</div>
+      <button type="button" class="econ-button primary">OK</button>
+    </div>`;
+  overlay.addEventListener("click", () => { overlay.remove(); fundModalShown = false; });
+  document.body.appendChild(overlay);
+  fundInfoCache = null;
+  if (isEconomyViewActive()) { renderEconomyView(); loadFundInfo().then(() => { if (isEconomyViewActive()) renderEconomyView(); }); }
+}
+
 /* 新しい被害・撃退があったら、ログインしたとき（開いたとき）に大きく知らせる（端末ごとに、見た日付を覚える） */
 let theftModalShown = false;
 function notifyTheftIfNew(data) {
@@ -10076,7 +11075,7 @@ function notifyTheftIfNew(data) {
   try { seen = localStorage.getItem(key) || ""; } catch { /* 覚えられなくても動く */ }
   if (seen === last.date) return;
   try { localStorage.setItem(key, last.date); } catch { /* 同上 */ }
-  const age = (Date.parse(`${getTodayRaceId()}T00:00:00Z`) - Date.parse(`${last.date}T00:00:00Z`)) / 86400000;
+  const age = (Date.parse(`${getTodayDateId()}T00:00:00Z`) - Date.parse(`${last.date}T00:00:00Z`)) / 86400000;
   if (age > 2 || theftModalShown) return;
   theftModalShown = true;
   const repelled = last.repelled === true;
